@@ -37,6 +37,16 @@
    "licence": "per image",
    "attribution": "per image"
   },
+  "geograph": {
+   "name": "Geograph Britain and Ireland",
+   "licence": "CC BY-SA 2.0",
+   "attribution": "photographer named on each photo page, geograph.org.uk"
+  },
+  "flickr (via openverse)": {
+   "name": "Flickr Creative Commons photos (found via Openverse)",
+   "licence": "per image",
+   "attribution": "per image"
+  },
   "mapillary": {
    "name": "Mapillary",
    "licence": "CC BY-SA 4.0",
@@ -66,16 +76,16 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.3231633,
-     51.7512774
+     -0.3232084,
+     51.7512547
     ]
    },
    "properties": {
     "name": "The Crown",
-    "method": "unit-split",
-    "confidence": 0.16,
-    "confidence_colour": "red",
-    "status": "frontage only",
+    "method": "image-relative",
+    "confidence": 0.58,
+    "confidence_colour": "orange",
+    "status": "door",
     "id": "node/17178114-v2",
     "osm_id": "node/17178114",
     "version": "v2",
@@ -84,8 +94,8 @@
     "category": "amenity=pub",
     "size_class": "large",
     "p_right_unit": 0.95,
-    "p_right_side": 0.95,
-    "p_position_along": 0.18,
+    "p_right_side": 1.0,
+    "p_position_along": 0.61,
     "unit_id": "U515849-207173",
     "building_id": "way/164618485",
     "inspire_ids": [],
@@ -110,7 +120,8 @@
     "freshness": "ok",
     "freshness_flags": "",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
     "sources": [
      {
@@ -120,16 +131,10 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "os_openmap_local",
-      "name": "OS OpenMap Local",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
-     },
-     {
-      "key": "os_open_uprn",
-      "name": "OS Open UPRN",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      },
      {
       "key": "fsa",
@@ -138,7 +143,14 @@
       "attribution": "Food Standards Agency, ratings.food.gov.uk"
      }
     ],
-    "image": null,
+    "image": {
+     "title": "The Crown public house - geograph.org.uk - 7216938.jpg",
+     "page": "https://commons.wikimedia.org/wiki/File:The_Crown_public_house_-_geograph.org.uk_-_7216938.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 2.0",
+     "author": "Geograph contributor (see page)",
+     "date": "2022-06-18"
+    },
     "old_estimate": [
      -0.3231822,
      51.7512679
@@ -151,16 +163,16 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.3323845,
-     51.7536709
+     -0.3322725,
+     51.7536388
     ]
    },
    "properties": {
     "name": "The Mermaid",
-    "method": "unit-split",
-    "confidence": 0.43,
-    "confidence_colour": "red",
-    "status": "frontage only",
+    "method": "image-relative",
+    "confidence": 0.7,
+    "confidence_colour": "orange",
+    "status": "door",
     "id": "node/17959842-v2",
     "osm_id": "node/17959842",
     "version": "v2",
@@ -169,8 +181,8 @@
     "category": "amenity=pub",
     "size_class": "medium",
     "p_right_unit": 0.95,
-    "p_right_side": 0.45,
-    "p_position_along": 1.0,
+    "p_right_side": 1.0,
+    "p_position_along": 0.74,
     "unit_id": "U515206-207424",
     "building_id": "way/164177471",
     "inspire_ids": [
@@ -194,7 +206,8 @@
     "freshness": "ok",
     "freshness_flags": "",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
     "sources": [
      {
@@ -204,22 +217,10 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "os_openmap_local",
-      "name": "OS OpenMap Local",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
-     },
-     {
-      "key": "inspire",
-      "name": "HM Land Registry INSPIRE Index Polygons",
-      "licence": "OGL v3.0 (INSPIRE conditions)",
-      "attribution": "This information is subject to Crown copyright and database rights 2026 and is reproduced with the permission of HM Land Registry. The polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights 2026 Ordnance Survey AC0000851063."
-     },
-     {
-      "key": "os_open_uprn",
-      "name": "OS Open UPRN",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      },
      {
       "key": "fsa",
@@ -228,7 +229,14 @@
       "attribution": "Food Standards Agency, ratings.food.gov.uk"
      }
     ],
-    "image": null,
+    "image": {
+     "title": "The Mermaid - geograph.org.uk - 6411654.jpg",
+     "page": "https://commons.wikimedia.org/wiki/File:The_Mermaid_-_geograph.org.uk_-_6411654.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 2.0",
+     "author": "Geograph contributor (see page)",
+     "date": "2020-02-28"
+    },
     "old_estimate": [
      -0.3323879,
      51.7536634
@@ -495,16 +503,16 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.3330902,
-     51.757938
+     -0.3330859,
+     51.7579356
     ]
    },
    "properties": {
     "name": "Amrit",
-    "method": "unit-split",
-    "confidence": 0.23,
-    "confidence_colour": "red",
-    "status": "frontage only",
+    "method": "image-relative",
+    "confidence": 0.77,
+    "confidence_colour": "orange",
+    "status": "door",
     "id": "node/199793387-v2",
     "osm_id": "node/199793387",
     "version": "v2",
@@ -513,8 +521,8 @@
     "category": "amenity=restaurant",
     "size_class": "medium",
     "p_right_unit": 0.95,
-    "p_right_side": 0.7,
-    "p_position_along": 0.34,
+    "p_right_side": 1.0,
+    "p_position_along": 0.81,
     "unit_id": "U515147-207898",
     "building_id": "way/164487686",
     "inspire_ids": [
@@ -539,7 +547,8 @@
     "freshness": "ok",
     "freshness_flags": "",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
     "sources": [
      {
@@ -549,22 +558,10 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "os_openmap_local",
-      "name": "OS OpenMap Local",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
-     },
-     {
-      "key": "inspire",
-      "name": "HM Land Registry INSPIRE Index Polygons",
-      "licence": "OGL v3.0 (INSPIRE conditions)",
-      "attribution": "This information is subject to Crown copyright and database rights 2026 and is reproduced with the permission of HM Land Registry. The polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights 2026 Ordnance Survey AC0000851063."
-     },
-     {
-      "key": "os_open_uprn",
-      "name": "OS Open UPRN",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
+      "key": "geograph",
+      "name": "Geograph Britain and Ireland",
+      "licence": "CC BY-SA 2.0",
+      "attribution": "photographer named on each photo page, geograph.org.uk"
      },
      {
       "key": "fsa",
@@ -573,7 +570,14 @@
       "attribution": "Food Standards Agency, ratings.food.gov.uk"
      }
     ],
-    "image": null,
+    "image": {
+     "title": "Amrit Restaurant, St Peter's Street (Geograph 7936165)",
+     "page": "https://www.geograph.org.uk/photo/7936165",
+     "source": "Geograph",
+     "licence": "CC BY-SA 2.0",
+     "author": "Geograph contributor (see page)",
+     "date": "2024-08-25"
+    },
     "old_estimate": [
      -0.3330935,
      51.7579398
@@ -3359,8 +3363,8 @@
     "category": "shop=travel_agency",
     "size_class": "medium",
     "p_right_unit": 0.95,
-    "p_right_side": 0.95,
-    "p_position_along": 0.35,
+    "p_right_side": 1.0,
+    "p_position_along": 0.73,
     "unit_id": "U514764-207217",
     "building_id": "way/163741716",
     "inspire_ids": [
@@ -3395,7 +3399,8 @@
     "freshness": "ok",
     "freshness_flags": "",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
     "sources": [
      {
@@ -3411,17 +3416,24 @@
       "attribution": "(c) OpenStreetMap contributors"
      }
     ],
-    "image": null,
+    "image": {
+     "title": "32 - 34 Chequer Street - geograph.org.uk - 6721472.jpg",
+     "page": "https://commons.wikimedia.org/wiki/File:32_-_34_Chequer_Street_-_geograph.org.uk_-_6721472.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 2.0",
+     "author": "Geograph contributor (see page)",
+     "date": "2020-11-13"
+    },
     "old_estimate": [
      -0.3388869,
      51.7518692
     ],
     "old_confidence": 0.75,
     "model_estimate": [
-     -0.3388589,
-     51.751898
+     -0.3388724,
+     51.7518841
     ],
-    "model_confidence": 0.32,
+    "model_confidence": 0.69,
     "survey_note": "wrong on 2026-12-19; door tapped by eye on the map (about +-1.5 m)"
    }
   },
@@ -10792,16 +10804,16 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.3391048,
-     51.7519167
+     -0.3390955,
+     51.7519245
     ]
    },
    "properties": {
     "name": "St Albans Fone Store",
-    "method": "unit-split",
-    "confidence": 0.53,
+    "method": "image-relative",
+    "confidence": 0.63,
     "confidence_colour": "orange",
-    "status": "frontage only",
+    "status": "door",
     "id": "way/163744636-v2",
     "osm_id": "way/163744636",
     "version": "v2",
@@ -10810,8 +10822,8 @@
     "category": "shop=mobile_phone",
     "size_class": "medium",
     "p_right_unit": 0.95,
-    "p_right_side": 0.95,
-    "p_position_along": 0.59,
+    "p_right_side": 1.0,
+    "p_position_along": 0.66,
     "unit_id": "U514747-207218",
     "building_id": "way/163744636",
     "inspire_ids": [],
@@ -10833,7 +10845,8 @@
     "freshness": "ok",
     "freshness_flags": "",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
     "sources": [
      {
@@ -10843,19 +10856,20 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "os_openmap_local",
-      "name": "OS OpenMap Local",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
-     },
-     {
-      "key": "os_open_uprn",
-      "name": "OS Open UPRN",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "image": null,
+    "image": {
+     "title": "St Albans Fone Store - geograph.org.uk - 7679095.jpg",
+     "page": "https://commons.wikimedia.org/wiki/File:St_Albans_Fone_Store_-_geograph.org.uk_-_7679095.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 2.0",
+     "author": "Geograph contributor (see page)",
+     "date": "2023-12-06"
+    },
     "old_estimate": [
      -0.3391122,
      51.7519106
@@ -12406,16 +12420,16 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.3386264,
-     51.7527642
+     -0.3386388,
+     51.7527545
     ]
    },
    "properties": {
     "name": "O2",
-    "method": "unit-split",
-    "confidence": 0.43,
-    "confidence_colour": "red",
-    "status": "frontage only",
+    "method": "image-relative",
+    "confidence": 0.75,
+    "confidence_colour": "orange",
+    "status": "door",
     "id": "way/163990417-v2",
     "osm_id": "way/163990417",
     "version": "v2",
@@ -12424,8 +12438,8 @@
     "category": "shop=mobile_phone",
     "size_class": "medium",
     "p_right_unit": 0.95,
-    "p_right_side": 0.45,
-    "p_position_along": 1.0,
+    "p_right_side": 1.0,
+    "p_position_along": 0.79,
     "unit_id": "U514778-207313",
     "building_id": "way/163990417",
     "inspire_ids": [
@@ -12449,7 +12463,8 @@
     "freshness": "ok",
     "freshness_flags": "",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
     "sources": [
      {
@@ -12459,25 +12474,20 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "os_openmap_local",
-      "name": "OS OpenMap Local",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
-     },
-     {
-      "key": "inspire",
-      "name": "HM Land Registry INSPIRE Index Polygons",
-      "licence": "OGL v3.0 (INSPIRE conditions)",
-      "attribution": "This information is subject to Crown copyright and database rights 2026 and is reproduced with the permission of HM Land Registry. The polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights 2026 Ordnance Survey AC0000851063."
-     },
-     {
-      "key": "os_open_uprn",
-      "name": "OS Open UPRN",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "image": null,
+    "image": {
+     "title": "9 - 15 St Peters Street - geograph.org.uk - 6719768.jpg",
+     "page": "https://commons.wikimedia.org/wiki/File:9_-_15_St_Peters_Street_-_geograph.org.uk_-_6719768.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 2.0",
+     "author": "Geograph contributor (see page)",
+     "date": "2020-11-13"
+    },
     "old_estimate": [
      -0.3386264,
      51.7527643
@@ -13359,16 +13369,16 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.3365385,
-     51.7546118
+     -0.3365482,
+     51.7546013
     ]
    },
    "properties": {
     "name": "The Beech House",
-    "method": "unit-split",
-    "confidence": 0.3,
-    "confidence_colour": "red",
-    "status": "frontage only",
+    "method": "image-relative",
+    "confidence": 0.7,
+    "confidence_colour": "orange",
+    "status": "door",
     "id": "way/163993006-v2",
     "osm_id": "way/163993006",
     "version": "v2",
@@ -13377,8 +13387,8 @@
     "category": "amenity=pub",
     "size_class": "large",
     "p_right_unit": 0.95,
-    "p_right_side": 0.95,
-    "p_position_along": 0.34,
+    "p_right_side": 1.0,
+    "p_position_along": 0.74,
     "unit_id": "U514917-207522",
     "building_id": "way/163993006",
     "inspire_ids": [],
@@ -13404,7 +13414,8 @@
     "freshness": "ok",
     "freshness_flags": "",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
     "sources": [
      {
@@ -13414,16 +13425,10 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "os_openmap_local",
-      "name": "OS OpenMap Local",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
-     },
-     {
-      "key": "os_open_uprn",
-      "name": "OS Open UPRN",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
+      "key": "geograph",
+      "name": "Geograph Britain and Ireland",
+      "licence": "CC BY-SA 2.0",
+      "attribution": "photographer named on each photo page, geograph.org.uk"
      },
      {
       "key": "fsa",
@@ -13432,7 +13437,14 @@
       "attribution": "Food Standards Agency, ratings.food.gov.uk"
      }
     ],
-    "image": null,
+    "image": {
+     "title": "The Beech House (Geograph 7058429)",
+     "page": "https://www.geograph.org.uk/photo/7058429",
+     "source": "Geograph",
+     "licence": "CC BY-SA 2.0",
+     "author": "Geograph contributor (see page)",
+     "date": "2021-11-04"
+    },
     "old_estimate": [
      -0.336511,
      51.7546417
@@ -13793,14 +13805,14 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.3358024,
-     51.7546696
+     -0.335793,
+     51.7546833
     ]
    },
    "properties": {
     "name": "Blacksmith's Arms",
-    "method": "unit-split",
-    "confidence": 0.67,
+    "method": "image-relative",
+    "confidence": 0.75,
     "confidence_colour": "orange",
     "status": "door",
     "id": "way/163995595-v2",
@@ -13811,8 +13823,8 @@
     "category": "amenity=pub",
     "size_class": "large",
     "p_right_unit": 0.95,
-    "p_right_side": 0.95,
-    "p_position_along": 0.74,
+    "p_right_side": 1.0,
+    "p_position_along": 0.79,
     "unit_id": "U514968-207530",
     "building_id": "way/163995595",
     "inspire_ids": [
@@ -13836,7 +13848,8 @@
     "freshness": "check",
     "freshness_flags": "not confirmed since 2023-10-23",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
     "sources": [
      {
@@ -13846,22 +13859,10 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "os_openmap_local",
-      "name": "OS OpenMap Local",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
-     },
-     {
-      "key": "inspire",
-      "name": "HM Land Registry INSPIRE Index Polygons",
-      "licence": "OGL v3.0 (INSPIRE conditions)",
-      "attribution": "This information is subject to Crown copyright and database rights 2026 and is reproduced with the permission of HM Land Registry. The polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights 2026 Ordnance Survey AC0000851063."
-     },
-     {
-      "key": "os_open_uprn",
-      "name": "OS Open UPRN",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
+      "key": "geograph",
+      "name": "Geograph Britain and Ireland",
+      "licence": "CC BY-SA 2.0",
+      "attribution": "photographer named on each photo page, geograph.org.uk"
      },
      {
       "key": "fsa",
@@ -13870,7 +13871,14 @@
       "attribution": "Food Standards Agency, ratings.food.gov.uk"
      }
     ],
-    "image": null,
+    "image": {
+     "title": "Blacksmith's Arms (Geograph 7124948)",
+     "page": "https://www.geograph.org.uk/photo/7124948",
+     "source": "Geograph",
+     "licence": "CC BY-SA 2.0",
+     "author": "Geograph contributor (see page)",
+     "date": "2022-03-15"
+    },
     "old_estimate": [
      -0.3358007,
      51.7546721
@@ -13883,16 +13891,16 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.3332569,
-     51.7540131
+     -0.3332765,
+     51.7540171
     ]
    },
    "properties": {
     "name": "The Peacock",
-    "method": "unit-split",
-    "confidence": 0.35,
-    "confidence_colour": "red",
-    "status": "frontage only",
+    "method": "image-relative",
+    "confidence": 0.71,
+    "confidence_colour": "orange",
+    "status": "door",
     "id": "way/164182457-v2",
     "osm_id": "way/164182457",
     "version": "v2",
@@ -13901,8 +13909,8 @@
     "category": "amenity=pub",
     "size_class": "medium",
     "p_right_unit": 0.95,
-    "p_right_side": 0.95,
-    "p_position_along": 0.39,
+    "p_right_side": 1.0,
+    "p_position_along": 0.74,
     "unit_id": "U515145-207461",
     "building_id": "way/164182457",
     "inspire_ids": [
@@ -13926,7 +13934,8 @@
     "freshness": "ok",
     "freshness_flags": "",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
     "sources": [
      {
@@ -13936,22 +13945,10 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "os_openmap_local",
-      "name": "OS OpenMap Local",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
-     },
-     {
-      "key": "inspire",
-      "name": "HM Land Registry INSPIRE Index Polygons",
-      "licence": "OGL v3.0 (INSPIRE conditions)",
-      "attribution": "This information is subject to Crown copyright and database rights 2026 and is reproduced with the permission of HM Land Registry. The polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights 2026 Ordnance Survey AC0000851063."
-     },
-     {
-      "key": "os_open_uprn",
-      "name": "OS Open UPRN",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      },
      {
       "key": "fsa",
@@ -13960,7 +13957,14 @@
       "attribution": "Food Standards Agency, ratings.food.gov.uk"
      }
     ],
-    "image": null,
+    "image": {
+     "title": "The Peacock - geograph.org.uk - 7142018.jpg",
+     "page": "https://commons.wikimedia.org/wiki/File:The_Peacock_-_geograph.org.uk_-_7142018.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 2.0",
+     "author": "Geograph contributor (see page)",
+     "date": "2022-03-14"
+    },
     "old_estimate": [
      -0.3332311,
      51.7540079
@@ -14511,8 +14515,8 @@
     "category": "shop=department_store",
     "size_class": "large",
     "p_right_unit": 0.95,
-    "p_right_side": 0.95,
-    "p_position_along": 0.17,
+    "p_right_side": 1.0,
+    "p_position_along": 0.59,
     "unit_id": "U514796-207336",
     "building_id": "way/188697974",
     "inspire_ids": [
@@ -14535,7 +14539,8 @@
     "freshness": "ok",
     "freshness_flags": "",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
     "sources": [
      {
@@ -14551,17 +14556,24 @@
       "attribution": "(c) OpenStreetMap contributors"
      }
     ],
-    "image": null,
+    "image": {
+     "title": "Marks & Spencer, St Albans (Geograph 6524676)",
+     "page": "https://www.geograph.org.uk/photo/6524676",
+     "source": "Geograph",
+     "licence": "CC BY-SA 2.0",
+     "author": "Geograph contributor (see page)",
+     "date": "2020-06-27"
+    },
     "old_estimate": [
      -0.3383411,
      51.7529717
     ],
     "old_confidence": 1,
     "model_estimate": [
-     -0.3383572,
-     51.7529599
+     -0.3383784,
+     51.7529444
     ],
-    "model_confidence": 0.15,
+    "model_confidence": 0.56,
     "survey_note": "correct on 2026-12-19; door tapped by eye on the map (about +-1.5 m)"
    }
   },
