@@ -40,6 +40,7 @@ document.body.insertAdjacentHTML("beforeend", `
   </ol>
   <button class="big go" id="gStart">Start sensors and sound</button>
   <div class="stat" id="gStatus">Sensors not started.</div>
+  <button class="go" id="gCompassBtn" style="display:none">Turn on compass and motion</button>
   <button id="gStrideBtn">Calibrate my stride</button>
   <button id="gToChoose" disabled>Choose a door</button>
   <button id="gSessions">My recorded sessions</button>
@@ -190,9 +191,11 @@ function startSensors() {
   const ask = (E, k) => (typeof E !== "undefined" && typeof E.requestPermission === "function")
     ? E.requestPermission().then(r => { S.perm[k] = r; }, err => { S.perm[k] = "error: " + (err && err.message || err); })
     : Promise.resolve(S.perm[k] = "not needed");
-  const pO = ask(window.DeviceOrientationEvent, "orient"), pM = ask(window.DeviceMotionEvent, "motion");
+  // ONE request only. iOS shows a single "Motion & Orientation" pop-up that covers both; asking for motion at the
+  // same moment cancelled the pop-up. Motion is asked afterwards (already granted by then, so no second pop-up).
+  const pO = ask(window.DeviceOrientationEvent, "orient");
   unlockAudio();
-  return Promise.all([pO, pM]).then(afterPermission);
+  return pO.then(() => ask(window.DeviceMotionEvent, "motion")).then(afterPermission, afterPermission);
 }
 async function afterPermission() {
   logEv("permissions", JSON.stringify(S.perm));
@@ -210,6 +213,11 @@ async function afterPermission() {
 async function keepAwake() { try { if ("wakeLock" in navigator) { S.wake = await navigator.wakeLock.request("screen"); } } catch (e) {} }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.started) keepAwake(); else if (G.active) logEv("page_hidden", ""); });
 $("gStart").onclick = startSensors;
+$("gCompassBtn").onclick = () => {
+  if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === "function")
+    DeviceOrientationEvent.requestPermission().then(r => { S.perm.orient = r; logEv("permissions_retry", r); refreshStatus(); }, err => { S.perm.orient = "error " + err; refreshStatus(); });
+};
+setInterval(() => { const b = $("gCompassBtn"); if (b) b.style.display = S.started && !compassLive() ? "block" : "none"; }, 1000);
 // if no compass readings arrive, explain why in plain words
 setTimeout(function checkCompass() { if (!S.started) { setTimeout(checkCompass, 2000); return; }
   if (S.heading == null && !S.compassWarned) { setTimeout(() => { if (S.heading == null && !S.compassWarned) { S.compassWarned = true; refreshStatus();
@@ -233,9 +241,10 @@ function setHeading(h, acc) {
   headX = headX == null ? x : headX + a * (x - headX); headY = headY == null ? y : headY + a * (y - headY);
   S.headRaw = (deg(Math.atan2(headX, headY)) + 360) % 360; S.headAcc = acc;
   S.heading = (S.headRaw - (CMP.n >= 8 ? CMP.off : 0) + 360) % 360;
-  if (t - (S.lastHeadRec || 0) > 500) { S.lastHeadRec = t; rec("hd", [t, Math.round(S.heading), acc == null ? null : Math.round(acc)]); }
+  if (t - (S.lastHeadRec || 0) > 200) { S.lastHeadRec = t; rec("hd", [t, Math.round(S.heading), acc == null ? null : Math.round(acc), Math.round(S.headRaw), S.tilt ? S.tilt[0] : null, S.tilt ? S.tilt[1] : null]); }
 }
-function onOrient(e) { if (e.webkitCompassHeading != null && e.webkitCompassHeading >= 0) { S.lastOrientT = Date.now(); S.headSrc = "compass"; setHeading(e.webkitCompassHeading, e.webkitCompassAccuracy); } }
+function onOrient(e) { if (e.beta != null) S.tilt = [Math.round(e.beta), Math.round(e.gamma)];
+  if (e.webkitCompassHeading != null && e.webkitCompassHeading >= 0) { S.lastOrientT = Date.now(); S.headSrc = "compass"; setHeading(e.webkitCompassHeading, e.webkitCompassAccuracy); } }
 const compassLive = () => S.lastOrientT && Date.now() - S.lastOrientT < 3000;
 const motionLive = () => S.lastMotionT && Date.now() - S.lastMotionT < 3000;
 function onOrientAbs(e) { if (e.alpha != null && e.webkitCompassHeading == null) setHeading((360 - e.alpha) % 360, null); }
@@ -248,8 +257,8 @@ function onMotion(e) {
   S.motionOK = true;
   const t = Date.now(), m = Math.hypot(a.x, a.y, a.z);
   SD.g += 0.02 * (m - SD.g); SD.s += 0.25 * ((m - SD.g) - SD.s);
-  if (t - (SD.lastAccRec || 0) >= 40) { SD.lastAccRec = t; rec("acc", [t, Math.round(SD.s * 100) / 100]); }
-  const r = e.rotationRate; if (r && r.alpha != null && t - (SD.lastRotRec || 0) >= 100) { SD.lastRotRec = t; rec("rot", [t, Math.round(r.alpha), Math.round(r.beta), Math.round(r.gamma)]); }
+  if (t - (SD.lastAccRec || 0) >= 40) { SD.lastAccRec = t; rec("acc", [t, Math.round(SD.s * 100) / 100, Math.round(a.x * 100) / 100, Math.round(a.y * 100) / 100, Math.round(a.z * 100) / 100]); }
+  const r = e.rotationRate; if (r && r.alpha != null && t - (SD.lastRotRec || 0) >= 40) { SD.lastRotRec = t; rec("rot", [t, Math.round(r.alpha), Math.round(r.beta), Math.round(r.gamma)]); }
   const hyst = 0.25, thr = Math.max(0.6, 0.45 * SD.avgPeak);
   if (SD.up) {
     if (SD.s > SD.peak) SD.peak = SD.s;
@@ -423,7 +432,24 @@ function say(text, interrupt = true) {
 
 // ---------------------------------------------------------------- sessions (private, on this phone)
 let SES = null, G = { active: false };
-function loadAll() { try { return JSON.parse(localStorage.getItem(STORE)) || { sessions: [] }; } catch { return { sessions: [] }; } }
+// Sessions are kept in IndexedDB (room for hundreds of MB of sensor data), with a copy in memory so that
+// Export can run instantly inside your tap (iPhone's Share sheet needs that).
+let ALL = [], DB = null;
+const idbReady = new Promise(res => {
+  try {
+    const rq = indexedDB.open("waychain", 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore("sessions", { keyPath: "id" });
+    rq.onsuccess = () => { DB = rq.result; const g = DB.transaction("sessions").objectStore("sessions").getAll();
+      g.onsuccess = () => { const have = new Set(ALL.map(s => s.id)); g.result.forEach(s => { if (!have.has(s.id)) ALL.push(s); });
+        try { const old = JSON.parse(localStorage.getItem(STORE) || "null");      // move older sessions across
+              if (old && old.sessions) { old.sessions.forEach(s => { if (!ALL.some(x => x.id === s.id)) { ALL.push(s); idbPut(s); } }); localStorage.removeItem(STORE); } } catch (e) {}
+        res(true); };
+      g.onerror = () => res(false); };
+    rq.onerror = () => res(false);
+  } catch (e) { res(false); }
+});
+function idbPut(s) { if (!DB) return; try { DB.transaction("sessions", "readwrite").objectStore("sessions").put(JSON.parse(JSON.stringify(s))); } catch (e) { toast2("Could not save: please export sessions"); } }
+function loadAll() { return { sessions: ALL }; }
 function newSession() {
   SES = { id: "s" + Date.now(), started: new Date().toISOString(), app: "waychain-guide", version: 1, ua: navigator.userAgent,
           stride_m: prefs.stride, stride_calibrated: prefs.stride_calibrated, attempts: [], at_door: [], calibrations: [], free: { gps: [], step: [], hd: [], est: [], acc: [], rot: [], ev: [] } };
@@ -431,11 +457,12 @@ function newSession() {
 }
 function persist() {
   if (!SES) return;
-  const all = loadAll(); const i = all.sessions.findIndex(s => s.id === SES.id);
-  if (i >= 0) all.sessions[i] = SES; else all.sessions.push(SES);
-  try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (e) { toast2("Phone storage full: please export sessions"); }
+  const i = ALL.findIndex(s => s.id === SES.id);
+  if (i >= 0) ALL[i] = SES; else ALL.push(SES);
+  if (DB) idbPut(SES); else idbReady.then(() => idbPut(SES));
 }
-setInterval(persist, 5000);
+setInterval(persist, 10000);
+window.addEventListener("pagehide", persist);
 function cur() { return G.active && G.att ? G.att.log : (SES ? SES.free : null); }
 function rec(kind, v) { const L = cur(); if (!L) return; (L[kind] = L[kind] || []).push(v);
   // keep the between-attempt log from growing without limit
@@ -801,7 +828,8 @@ $("gExport").onclick = async () => {
 $("gExportDl").onclick = () => { persist(); const txt = JSON.stringify(Object.assign({ exported_at: new Date().toISOString() }, loadAll()));
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "application/json" })); a.download = exName(); document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000); };
 $("gClearSess").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone.")) return;
-  localStorage.removeItem(STORE); SES = null; if (S.started) newSession(); sessStat(); };
+  ALL = []; localStorage.removeItem(STORE); if (DB) DB.transaction("sessions", "readwrite").objectStore("sessions").clear();
+  SES = null; if (S.started) newSession(); sessStat(); };
 
-window.WaychainGuide = { shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
+window.WaychainGuide = { idbReady, loadAll, shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
 })();
