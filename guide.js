@@ -147,17 +147,51 @@ function refreshStatus() {
   const g = S.gps ? `GPS ±${Math.round(S.gps.acc)} m` : "GPS: waiting";
   const h = S.heading == null ? "Compass: waiting" : `Compass ${Math.round(S.heading)}°` + (S.headAcc > 0 ? ` (±${Math.round(S.headAcc)}°)` : "");
   const m = S.motionOK ? `Steps counted: ${S.steps}` : "Motion: waiting";
-  $("gStatus").innerHTML = S.started ? `${g}<br>${h}${S.headAcc > 25 ? " – wave the phone in a figure-of-eight to improve it" : ""}<br>${m}<br>Stride: ${prefs.stride.toFixed(2)} m ${prefs.stride_calibrated ? "(calibrated)" : "(default, please calibrate)"}`
+  let help = "";
+  if (S.started && (S.heading == null || !S.motionOK)) {
+    if (S.perm.orient === "denied" || S.perm.motion === "denied")
+      help = `<br><b>Compass/motion permission was refused.</b> iPhone won't ask again until Safari restarts: swipe up from the bottom, swipe Safari away, open this page again and tap Start, then tap <b>Allow</b>.`;
+    else if (S.compassWarned)
+      help = `<br><b>No compass readings.</b> Check Settings → Privacy &amp; Security → Location Services → System Services → Compass Calibration is on, then tap Start again. ` +
+             `Permission said: ${S.perm.orient}.`;
+  }
+  $("gStatus").innerHTML = S.started ? `${g}<br>${h}${S.headAcc > 25 ? " – wave the phone in a figure-of-eight to improve it" : ""}<br>${m}${help}<br>Stride: ${prefs.stride.toFixed(2)} m ${prefs.stride_calibrated ? "(calibrated)" : "(default, please calibrate)"}`
                                      : "Sensors not started.";
   $("gToChoose").disabled = !(S.started && GD);
 }
 setInterval(() => { if ($("gd").classList.contains("open") && $("scSetup").classList.contains("on")) refreshStatus(); }, 1000);
 
 let AC = null;
-async function startSensors() {
-  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); await AC.resume(); } catch (e) {}
-  try { if (typeof DeviceMotionEvent !== "undefined" && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) { say("Motion permission was refused. Allow it in Settings, Safari, Motion and orientation access."); }
-  try { if (typeof DeviceOrientationEvent !== "undefined" && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+// A short silent sound file, played on a loop. On iPhone, a playing <audio> element switches the page into
+// "playback" mode (like a music app), so beeps and speech are heard even with the silent switch on.
+let silentEl = null;
+function silentWavUrl() {
+  const n = 4000, b = new ArrayBuffer(44 + n), v = new DataView(b), w = (o, s) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, "data"); v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
+}
+function unlockAudio() {
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}   // iOS 17+: ignore the silent switch
+  try { if (!silentEl) { silentEl = document.createElement("audio"); silentEl.src = silentWavUrl(); silentEl.loop = true; silentEl.setAttribute("playsinline", ""); silentEl.setAttribute("x-webkit-airplay", "deny"); }
+        const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {}
+  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); AC.resume(); } catch (e) {}
+  try { if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}  // unlock speech inside the tap
+}
+S.perm = { orient: "not asked", motion: "not asked" };
+function startSensors() {
+  // iPhone only shows the Motion & Orientation pop-up if we ask in the very same instant as the tap,
+  // so ask FIRST, before anything else, and without waiting in between.
+  const ask = (E, k) => (typeof E !== "undefined" && typeof E.requestPermission === "function")
+    ? E.requestPermission().then(r => { S.perm[k] = r; }, err => { S.perm[k] = "error: " + (err && err.message || err); })
+    : Promise.resolve(S.perm[k] = "not needed");
+  const pO = ask(window.DeviceOrientationEvent, "orient"), pM = ask(window.DeviceMotionEvent, "motion");
+  unlockAudio();
+  return Promise.all([pO, pM]).then(afterPermission);
+}
+async function afterPermission() {
+  logEv("permissions", JSON.stringify(S.perm));
   if (!S.started) {
     window.addEventListener("devicemotion", onMotion);
     window.addEventListener("deviceorientation", onOrient);
@@ -172,6 +206,10 @@ async function startSensors() {
 async function keepAwake() { try { if ("wakeLock" in navigator) { S.wake = await navigator.wakeLock.request("screen"); } } catch (e) {} }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.started) keepAwake(); else if (G.active) logEv("page_hidden", ""); });
 $("gStart").onclick = startSensors;
+// if no compass readings arrive, explain why in plain words
+setTimeout(function checkCompass() { if (!S.started) { setTimeout(checkCompass, 2000); return; }
+  if (S.heading == null && !S.compassWarned) { setTimeout(() => { if (S.heading == null && !S.compassWarned) { S.compassWarned = true; refreshStatus();
+    say(S.perm.orient === "denied" ? "Compass permission was refused. See the instructions on screen." : "The compass isn't sending readings yet. See the instructions on screen."); } }, 4000); } }, 2000);
 
 function onGps(p) {
   const t = Date.now(), c = p.coords;
