@@ -322,7 +322,7 @@ function onStep(t) {
   // corner detection: heading turned > 55° over the last 4 steps
   if (stepHeads.length >= 5 && S.steps - (PF.lastTurnStep || 0) > 6) {
     const turn = norm180(stepHeads[stepHeads.length - 1] - stepHeads[stepHeads.length - 5]);
-    if (Math.abs(turn) > 55) { PF.lastTurnStep = S.steps; PF.snapJunction(30, 8, "auto_corner_turn " + Math.round(turn)); }
+    if (Math.abs(turn) > 55) { PF.lastTurnStep = S.steps; const e = PF.est(); logEv("turn_detected", { turn: Math.round(turn), est: [+e.x.toFixed(2), +e.y.toFixed(2)], sd: +e.sd.toFixed(2), steps: S.steps }); }
   }
 }
 
@@ -783,8 +783,9 @@ function arrive(why) {
 }
 $("gHint").onclick = () => G.active && hint(true);
 $("gMute").onclick = () => { ticksOn = !ticksOn; $("gMute").textContent = ticksOn ? "Ticks on" : "Ticks off"; };
-$("gSide").onclick = () => { const ok = PF.snapJunction(35, 6, "manual_side_street", true); beep(ok ? 990 : 300, 0.12); say(ok ? "Thanks, position updated." : "I can't see a side street near here.", false); };
-$("gCorner").onclick = () => { const ok = PF.snapJunction(35, 5, "manual_corner"); beep(ok ? 990 : 300, 0.12); say(ok ? "Thanks, position updated." : "I can't see a corner near here.", false); };
+function markTap(kind) { const e = PF.ready() ? PF.est() : null; logEv(kind, { est: e && [+e.x.toFixed(2), +e.y.toFixed(2)], sd: e && +e.sd.toFixed(2), heading: S.heading == null ? null : Math.round(S.heading), steps: S.steps, gps: S.gps ? { lat: S.gps.lat, lon: S.gps.lon, acc: S.gps.acc } : null }); beep(990, 0.12); }
+$("gSide").onclick = () => { markTap("tap_side_street"); say("Side street noted.", false); };
+$("gCorner").onclick = () => { markTap("tap_corner"); say("Corner noted.", false); };
 $("gAtDoor").onclick = () => { if (!G.active) return; snapshot(G.door, "at_real_door_during_guidance"); logEv("at_door_tap", G.door.name); beep(1200, 0.15); say("Saved: you are at the door.");
   if (!G.arrived) { G.att.meta.arrival = G.att.meta.arrival || null; G.arrived = true; G.att.meta.reached_by_user = true; showResult(); } };
 $("gArrivedManual").onclick = () => { if (G.active && !G.arrived) arrive("user_said_arrived"); };
