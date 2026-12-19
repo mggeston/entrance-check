@@ -27,6 +27,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 #gd .stat { background:#1d1d1d; border-radius:12px; padding:10px 12px; margin:6px 0; font-size:16px; }
 #gd .huge { font-size:34px; font-weight:700; margin:8px 0; }
 #gd .sc { display:none; } #gd .sc.on { display:block; }
+#gd .viz { display:flex; gap:8px; margin:6px 0; } #gd .viz svg, #gd .viz canvas { flex:1; min-width:0; aspect-ratio:1; width:50%; border-radius:12px; background:#000; }
 </style>`);
 document.body.insertAdjacentHTML("beforeend", `
 <div id="gd" role="application" aria-label="Waychain guidance test">
@@ -58,10 +59,13 @@ document.body.insertAdjacentHTML("beforeend", `
  <div class="sc" id="scChoose">
   <h1>Doors nearby</h1>
   <div class="stat" id="gWhere"></div>
+  <div class="viz"><svg id="gCompass2" viewBox="-100 -100 200 200" aria-hidden="true"></svg><canvas id="gPin2" width="400" height="400" aria-hidden="true"></canvas></div>
+  <div class="stat" id="gFaceTxt2"></div>
+  <button id="gFacing2">Where am I and which way am I facing?</button>
   <div id="gDoorList"></div>
   <button id="gMore">More doors</button>
   <button id="gRepeatList">Say the list again</button>
-  <button class="warn" id="gAtDoorNow">I'm standing at a shop door now</button>
+  <button class="warn" id="gAtDoorNow">I'm standing at a shop door now (face it, then tap)</button>
   <button id="gChooseBack">Back</button>
  </div>
  <div class="sc" id="scAtDoorPick">
@@ -74,8 +78,11 @@ document.body.insertAdjacentHTML("beforeend", `
   <div class="huge" id="gTarget"></div>
   <div class="huge" id="gDist"></div>
   <div class="stat" id="gDir"></div>
+  <div class="viz"><svg id="gCompass" viewBox="-100 -100 200 200" aria-hidden="true"></svg><canvas id="gPin" width="400" height="400" aria-hidden="true"></canvas></div>
+  <div class="stat" id="gFaceTxt"></div>
+  <button id="gFacing">Which way am I facing?</button>
   <button class="big" id="gHint">Repeat hint</button>
-  <button class="big warn" id="gAtDoor">I'm at the door</button>
+  <button class="big warn" id="gAtDoor">I'm at the door (face it, then tap)</button>
   <button id="gSide">I'm crossing a side street</button>
   <button id="gCorner">I'm at a street corner</button>
   <button id="gArrivedManual">I think I've arrived</button>
@@ -173,12 +180,17 @@ function onGps(p) {
   if (GD) PF.gps(S.gps);
 }
 let headX = null, headY = null;
+// Compass correction: phone compasses are often pulled 10-20 degrees off by steel shopfronts and the phone itself.
+// When you walk steadily along a pavement, your true direction is almost exactly along the street, so the
+// average difference between compass and street direction is the compass error. Learnt slowly; capped at 25 degrees.
+const CMP = { off: 0, n: 0 };
 function setHeading(h, acc) {
   const t = Date.now();
   // smooth on the circle (iOS already fuses the gyroscope into this compass heading)
   const a = 0.25, x = Math.sin(rad(h)), y = Math.cos(rad(h));
   headX = headX == null ? x : headX + a * (x - headX); headY = headY == null ? y : headY + a * (y - headY);
-  S.heading = (deg(Math.atan2(headX, headY)) + 360) % 360; S.headAcc = acc;
+  S.headRaw = (deg(Math.atan2(headX, headY)) + 360) % 360; S.headAcc = acc;
+  S.heading = (S.headRaw - (CMP.n >= 8 ? CMP.off : 0) + 360) % 360;
   if (t - (S.lastHeadRec || 0) > 500) { S.lastHeadRec = t; rec("hd", [t, Math.round(S.heading), acc == null ? null : Math.round(acc)]); }
 }
 function onOrient(e) { if (e.webkitCompassHeading != null && e.webkitCompassHeading >= 0) setHeading(e.webkitCompassHeading, e.webkitCompassAccuracy); }
@@ -212,6 +224,7 @@ function onStep(t) {
   if (S.heading == null || !GD) return;
   PF.step(S.heading);
   stepHeads.push(S.heading); if (stepHeads.length > 12) stepHeads.shift();
+  learnCompass();
   // corner detection: heading turned > 55° over the last 4 steps
   if (stepHeads.length >= 5 && S.steps - (PF.lastTurnStep || 0) > 6) {
     const turn = norm180(stepHeads[stepHeads.length - 1] - stepHeads[stepHeads.length - 5]);
@@ -253,6 +266,13 @@ const PF = {
       const hh = rad(h + p.hb + gauss() * 4), L = prefs.stride * p.s * (1 + gauss() * 0.06);
       p.x += L * Math.sin(hh); p.y += L * Math.cos(hh);
       if (inBuilding(p.x, p.y)) p.w *= 0.02;
+    }
+    // pavement rule: while guiding to a door and walking on its side of the street, stay within ~6 m of the shopfront
+    if (G.active && G.door) {
+      const d = G.door, o = d.info.out, f = d.info.fdir, m = this.est();
+      const mOut = (m.x - d.x) * o[0] + (m.y - d.y) * o[1], mAl = (m.x - d.x) * f[0] + (m.y - d.y) * f[1];
+      if (mOut < 12 && Math.abs(mAl) < 80) for (const p of this.P) {
+        const out = (p.x - d.x) * o[0] + (p.y - d.y) * o[1]; if (out > 6) p.w *= Math.exp(-0.5 * ((out - 6) / 2) ** 2) + 1e-4; }
     }
     this.norm(); const e = this.est();
     rec("est", [Date.now(), +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]);
@@ -339,7 +359,9 @@ function snapshot(door, why) {
     heading_deg: S.heading == null ? null : Math.round(S.heading), compass_acc_deg: S.headAcc,
     steps_since_reset: PF.stepsSinceReset, metres_since_reset: +(PF.stepsSinceReset * prefs.stride).toFixed(1), last_reset: PF.lastReset,
     fused: e ? (() => { const [la, lo] = xy2ll(e.x, e.y); return { lat: +la.toFixed(7), lon: +lo.toFixed(7), spread_m: +e.sd.toFixed(1) }; })() : null,
-    fused_to_map_door_m: e ? +Math.hypot(e.x - door.x, e.y - door.y).toFixed(1) : null, stride_m: prefs.stride };
+    fused_to_map_door_m: e ? +Math.hypot(e.x - door.x, e.y - door.y).toFixed(1) : null, stride_m: prefs.stride,
+    compass_raw_deg: S.headRaw == null ? null : Math.round(S.headRaw), compass_correction_deg: CMP.n >= 8 ? +CMP.off.toFixed(1) : 0,
+    facing: facingCheck(door, e) };
   SES.at_door.push(s); if (G.active && G.att) G.att.at_door.push(s); persist();
   return s;
 }
@@ -487,18 +509,18 @@ function tickLoop() {
   }
   // arrival: within 1.5 m, or walked past the door along its frontage
   const moved = PF.stepsSinceReset > 2 || now - G.t0 > 8000;
-  const crossed = G.startAlong != null && Math.sign(a) !== Math.sign(G.startAlong) && Math.abs(G.startAlong) > 1 && lat < 12;
-  if (!G.arrived && moved && lat < 8 && (Math.abs(a) < 0.8 || (crossed && Math.abs(a) < 3))) arrive(Math.abs(a) < 0.8 ? "level_with_door" : "walked_past");
-  else if (!G.arrived && moved && lat >= 8 && Math.hypot(d.x - e.x, d.y - e.y) < 1.5) arrive("within_1_5m");
+  const crossed = G.startAlong != null && Math.sign(a) !== Math.sign(G.startAlong) && Math.abs(G.startAlong) > 1 && lat < 14;
+  if (!G.arrived && moved && lat < 12 && (Math.abs(a) < 0.8 || (crossed && Math.abs(a) < 3))) arrive(Math.abs(a) < 0.8 ? "level_with_door" : "walked_past");
+  else if (!G.arrived && moved && lat >= 12 && Math.hypot(d.x - e.x, d.y - e.y) < 1.5) arrive("within_1_5m");
 }
 function arrive(why) {
   G.arrived = true; const d = G.door, e = PF.est();
   const rb = S.heading == null ? 0 : norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
-  chime(); setTimeout(() => say(`Arrived. ${d.name} should be ${rb < 0 ? "on your left" : "on your right"}${Math.abs(rb) > 120 ? ", just behind you" : ""}.`), 900);
+  chime(); setTimeout(() => say(`Arrived. ${d.name} ${turnToFace(d)}.`), 900);
   const [la, lo] = xy2ll(e.x, e.y);
   G.att.meta.arrival = { t: new Date().toISOString(), why, est: { x: +e.x.toFixed(2), y: +e.y.toFixed(2), lat: +la.toFixed(7), lon: +lo.toFixed(7), sd: +e.sd.toFixed(2) },
                          est_to_map_door_m: +Math.hypot(d.x - e.x, d.y - e.y).toFixed(2), est_along_m: +alongOf(d, e).toFixed(2), est_out_m: +sideOf(d, e).toFixed(2),
-                         gps_bias_est: e.gps_bias.map(v => +v.toFixed(1)), heading: S.heading, steps_since_reset: PF.stepsSinceReset,
+                         gps_bias_est: e.gps_bias.map(v => +v.toFixed(1)), compass_correction_deg: CMP.n >= 8 ? +CMP.off.toFixed(1) : 0, heading: S.heading, steps_since_reset: PF.stepsSinceReset,
                          gps: S.gps ? { lat: S.gps.lat, lon: S.gps.lon, acc: S.gps.acc, age_s: (Date.now() - S.gps.t) / 1000 } : null };
   logEv("arrived", why); showResult();
 }
@@ -539,6 +561,125 @@ function endAttempt() {
   G = { active: false };
 }
 
+// ---------------------------------------------------------------- compass, pinpoint, facing
+const CARD = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+const CARD_S = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+const cardOf = h => CARD[Math.round(h / 45) % 8];
+let segGrid = null;
+function buildSegGrid() {
+  segGrid = new Map();
+  GD.streets.forEach(s => { for (let i = 1; i < s.pts.length; i++) {
+    const [x0, y0] = s.pts[i - 1], [x1, y1] = s.pts[i], seg = { x0, y0, x1, y1, name: s.name, kind: s.kind };
+    for (let gx = Math.floor(Math.min(x0, x1) / CELL); gx <= Math.floor(Math.max(x0, x1) / CELL); gx++)
+      for (let gy = Math.floor(Math.min(y0, y1) / CELL); gy <= Math.floor(Math.max(y0, y1) / CELL); gy++) {
+        const k = gx + "," + gy; if (!segGrid.has(k)) segGrid.set(k, []); segGrid.get(k).push(seg); } } });
+}
+function streetNear(x, y, maxD = 20, namedOnly = false) {
+  if (!GD) return null; if (!segGrid) buildSegGrid();
+  let best = null, bd = maxD;
+  for (let gx = Math.floor((x - maxD) / CELL); gx <= Math.floor((x + maxD) / CELL); gx++)
+    for (let gy = Math.floor((y - maxD) / CELL); gy <= Math.floor((y + maxD) / CELL); gy++) for (const s of segGrid.get(gx + "," + gy) || []) {
+      if (namedOnly && (s.name === "footway" || s.name === s.kind)) continue;
+      const vx = s.x1 - s.x0, vy = s.y1 - s.y0, L2 = vx * vx + vy * vy || 1, t = Math.max(0, Math.min(1, ((x - s.x0) * vx + (y - s.y0) * vy) / L2));
+      const d = Math.hypot(x - s.x0 - t * vx, y - s.y0 - t * vy); if (d < bd) { bd = d; best = Object.assign({ d, brg: bearing(s.x0, s.y0, s.x1, s.y1) }, s); } }
+  return best;
+}
+function learnCompass() {
+  if (!PF.ready() || S.headRaw == null || stepHeads.length < 6) return;
+  const last = stepHeads.slice(-6); if (Math.max(...last.map(v => Math.abs(norm180(v - last[5])))) > 12) return;  // only steady straight walking
+  const e = PF.est(); if (e.sd > 8) return;
+  const s = streetNear(e.x, e.y, 15); if (!s) return;
+  let diff = norm180(S.headRaw - s.brg); if (Math.abs(diff) > 90) diff = norm180(diff - 180);
+  if (Math.abs(diff) > 25) return;   // probably crossing or turning, not walking along it
+  CMP.off += (CMP.n < 8 ? 0.25 : 0.05) * (diff - CMP.off); CMP.off = Math.max(-25, Math.min(25, CMP.off)); CMP.n++;
+  if (CMP.n % 10 === 0) logEv("compass_correction", CMP.off.toFixed(1) + " deg from " + CMP.n + " steps along " + s.name);
+}
+// At a door you should be facing the shopfront: its inward direction is the opposite of the "out" arrow.
+function facingCheck(door, e) {
+  if (S.heading == null || !door.info) return null;
+  const o = door.info.out, inward = bearing(0, 0, -o[0], -o[1]), err = norm180(S.heading - inward);
+  const r = { heading_deg: Math.round(S.heading), shopfront_faces_deg: Math.round((inward + 180) % 360), off_by_deg: Math.round(err),
+              verdict: Math.abs(err) <= 40 ? "facing this shopfront" : Math.abs(err) <= 120 ? "facing a different wall (door may be round the corner or on a side wall)" : "back to the shopfront" };
+  if (e && Math.abs(err) <= 40) {   // where the line you're facing meets the shopfront
+    const [a, b] = door.info.frontage, hx = Math.sin(rad(S.heading)), hy = Math.cos(rad(S.heading)), fx = b[0] - a[0], fy = b[1] - a[1];
+    const den = hx * fy - hy * fx;
+    if (Math.abs(den) > 1e-6) { const t = ((a[0] - e.x) * fy - (a[1] - e.y) * fx) / den;
+      if (t > -1 && t < 15) { const px = e.x + t * hx, py = e.y + t * hy, f = door.info.fdir;
+        r.facing_hits_shopfront_at_along_m = +((px - door.x) * f[0] + (py - door.y) * f[1]).toFixed(2); r.distance_to_shopfront_m = +t.toFixed(1); } }
+  }
+  if (e) { r.fused_along_m = +((e.x - door.x) * door.info.fdir[0] + (e.y - door.y) * door.info.fdir[1]).toFixed(2);
+           r.fused_out_m = +((e.x - door.x) * door.info.out[0] + (e.y - door.y) * door.info.out[1]).toFixed(2); }
+  return r;
+}
+function turnToFace(d) {
+  if (S.heading == null) return "should be next to you";
+  const o = d.info.out, t = norm180(bearing(0, 0, -o[0], -o[1]) - S.heading), s = t < 0 ? "left" : "right";
+  if (Math.abs(t) < 20) return "should be straight in front of you";
+  if (Math.abs(t) < 60) return `should be slightly to your ${s}`;
+  if (Math.abs(t) < 135) return `should be on your ${s}. Turn ${s} to face it`;
+  return "should be behind you. Turn around to face it";
+}
+function speakFacing() {
+  if (S.heading == null) { say("The compass isn't working yet. Hold the phone flat and wave it in a figure of eight."); return; }
+  let t = `You're facing ${cardOf(S.heading)}`;
+  const me = whereAmI(); const s = me && streetNear(me.x, me.y, 25, true);
+  if (s) { let dd = Math.abs(norm180(S.heading - s.brg)); dd = Math.min(dd, 180 - dd); t += dd < 30 ? `, along ${s.name}` : dd > 60 ? `, across ${s.name}` : `, at an angle to ${s.name}`; }
+  if (G.active && me) { const d = G.door, rb = norm180(bearing(me.x, me.y, d.x, d.y) - S.heading); t += `. ${d.name} is ${relDir(rb)}, ${Math.round(Math.hypot(d.x - me.x, d.y - me.y))} metres`; }
+  if (me) t += `. My position is good to about ${Math.round(me.sd)} metres`;
+  if (S.headAcc > 25) t += ". The compass is unsure: wave the phone in a figure of eight";
+  say(t + ".");
+}
+$("gFacing").onclick = speakFacing; $("gFacing2").onclick = speakFacing;
+
+function drawCompass(svg, rb) {
+  const h = S.heading;
+  if (h == null) { svg.innerHTML = `<circle r="92" fill="#000" stroke="#555" stroke-width="4"/><text y="8" text-anchor="middle" fill="#bbb" font-size="20">no compass</text>`; return; }
+  let s = `<circle r="92" fill="#000" stroke="#555" stroke-width="4"/><g transform="rotate(${-h})">`;
+  for (let a = 0; a < 360; a += 30) s += `<line x1="0" y1="-92" x2="0" y2="${a % 90 ? -84 : -78}" stroke="#888" stroke-width="3" transform="rotate(${a})"/>`;
+  ["N", "E", "S", "W"].forEach((l, i) => { const a = i * 90;
+    s += `<text transform="rotate(${a}) translate(0,-62) rotate(${h - a})" text-anchor="middle" dy="7" font-size="22" font-weight="700" fill="${l === "N" ? "#ff5a52" : "#ddd"}">${l}</text>`; });
+  s += `</g><polygon points="0,-88 11,-66 -11,-66" fill="#fff"/>`;  // you are facing up
+  if (rb != null) s += `<g transform="rotate(${rb})"><line y1="0" y2="-74" stroke="#2ecc71" stroke-width="9" stroke-linecap="round"/><circle cy="-74" r="9" fill="#2ecc71"/></g>`;
+  s += `<circle r="30" fill="#111"/><text y="9" text-anchor="middle" fill="#fff" font-size="26" font-weight="700">${CARD_S[Math.round(h / 45) % 8]}</text>`;
+  svg.innerHTML = s;
+}
+// Pinpoint: map turned so the way you face is up. Blue = where the app thinks you are (dots = its guesses,
+// ring = how sure), red ring = the raw GPS dot, green = the door and its shopfront.
+function drawPin(cv) {
+  const ctx = cv.getContext("2d"), W = cv.width, k = W / 40;  // 40 m across
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, W);
+  if (!GD || !PF.ready()) { ctx.fillStyle = "#bbb"; ctx.font = "26px sans-serif"; ctx.textAlign = "center"; ctx.fillText("waiting for position", W / 2, W / 2); return; }
+  const e = PF.est(), h = rad(S.heading || 0), cs = Math.cos(h), sn = Math.sin(h);
+  const T = (x, y) => { const dx = x - e.x, dy = y - e.y; return [W / 2 + (dx * cs - dy * sn) * k, W / 2 - (dx * sn + dy * cs) * k]; };
+  const seen = new Set(); ctx.fillStyle = "#3a3a3a"; ctx.strokeStyle = "#666"; ctx.lineWidth = 1;
+  for (let gx = Math.floor((e.x - 30) / CELL); gx <= Math.floor((e.x + 30) / CELL); gx++) for (let gy = Math.floor((e.y - 30) / CELL); gy <= Math.floor((e.y + 30) / CELL); gy++)
+    for (const i of grid.get(gx + "," + gy) || []) { if (seen.has(i)) continue; seen.add(i);
+      ctx.beginPath(); GD.buildings[i].forEach(([x, y], j) => { const [px, py] = T(x, y); j ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  if (G.active && G.door) { const d = G.door, [a, b] = d.info.frontage;
+    ctx.strokeStyle = "#2ecc71"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(...T(a[0], a[1])); ctx.lineTo(...T(b[0], b[1])); ctx.stroke();
+    const [px, py] = T(d.x, d.y); ctx.fillStyle = "#2ecc71"; ctx.beginPath(); ctx.arc(px, py, 10, 0, 7); ctx.fill(); }
+  ctx.fillStyle = "rgba(77,163,255,.45)"; PF.P.forEach((q, i) => { if (i % 2) return; const [px, py] = T(q.x, q.y); ctx.fillRect(px - 2, py - 2, 4, 4); });
+  if (S.gps) { const [gx, gy] = ll2xy(S.gps.lat, S.gps.lon), [px, py] = T(gx, gy); ctx.strokeStyle = "#ff5a52"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(px, py, 9, 0, 7); ctx.stroke(); }
+  ctx.strokeStyle = "#4da3ff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(W / 2, W / 2, Math.max(e.sd * k, 6), 0, 7); ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.moveTo(W / 2, W / 2 - 16); ctx.lineTo(W / 2 + 11, W / 2 + 11); ctx.lineTo(W / 2 - 11, W / 2 + 11); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#ddd"; ctx.fillRect(14, W - 22, 10 * k, 5); ctx.font = "22px sans-serif"; ctx.textAlign = "left"; ctx.fillText("10 m", 14, W - 30);
+}
+function faceText() {
+  if (S.heading == null) return "Compass: waiting";
+  let t = `Facing ${cardOf(S.heading)} (${Math.round(S.heading)}°)`;
+  if (S.headAcc > 0) t += ` · compass ±${Math.round(S.headAcc)}°`;
+  if (CMP.n >= 8 && Math.abs(CMP.off) >= 2) t += ` · corrected ${CMP.off > 0 ? "−" : "+"}${Math.abs(Math.round(CMP.off))}° from walking along the street`;
+  const me = whereAmI(); if (me) t += ` · position ±${Math.round(me.sd)} m`;
+  return t + (S.headAcc > 25 ? " · wave the phone in a figure-of-eight" : "");
+}
+setInterval(() => {
+  if (!$("gd").classList.contains("open")) return;
+  if ($("scGuide").classList.contains("on")) {
+    let rb = null; if (G.active && PF.ready() && S.heading != null) { const e = PF.est(); rb = norm180(bearing(e.x, e.y, G.door.x, G.door.y) - S.heading); }
+    drawCompass($("gCompass"), rb); drawPin($("gPin")); $("gFaceTxt").textContent = faceText();
+  } else if ($("scChoose").classList.contains("on")) { drawCompass($("gCompass2"), null); drawPin($("gPin2")); $("gFaceTxt2").textContent = faceText(); }
+}, 200);
+
 // ---------------------------------------------------------------- debug drawing on the survey map
 let dbg = null;
 function drawDebug() {
@@ -568,5 +709,5 @@ $("gExportDl").onclick = () => { persist(); const txt = JSON.stringify(Object.as
 $("gClearSess").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone.")) return;
   localStorage.removeItem(STORE); SES = null; if (S.started) newSession(); sessStat(); };
 
-window.WaychainGuide = { PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
+window.WaychainGuide = { CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
 })();
