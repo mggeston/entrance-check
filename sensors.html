@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sensor test</title>
+<style>
+ body { font: 18px/1.4 -apple-system, sans-serif; margin: 0; padding: 16px; background: #111; color: #fff; }
+ button { display: block; width: 100%; min-height: 70px; margin: 10px 0; font-size: 21px; font-weight: 600; border-radius: 14px; border: 0; background: #1a7f37; color: #fff; }
+ button.grey { background: #333; }
+ pre { white-space: pre-wrap; background: #000; padding: 10px; border-radius: 10px; font-size: 15px; }
+ .big { font-size: 40px; font-weight: 700; }
+</style>
+</head>
+<body>
+<h1>Sensor test</h1>
+<p>Tap each button in order. Nothing here is saved or sent anywhere.</p>
+<button id="b1" ontouchend="" onclick="askCompass()">1. Ask for compass</button>
+<button id="b2" onclick="askMotion()">2. Ask for motion</button>
+<button id="b3" onclick="askGps()">3. Ask for location</button>
+<div>Compass: <span class="big" id="hd">–</span></div>
+<div>Motion readings: <span id="mo">0</span> · Compass readings: <span id="or">0</span></div>
+<div>GPS: <span id="gp">–</span></div>
+<button class="grey" onclick="copyIt()">Copy results (then paste them to Claude)</button>
+<pre id="log"></pre>
+<script>
+var L = [], nOr = 0, nMo = 0;
+function log(s) { L.push(new Date().toISOString().slice(11, 19) + " " + s); document.getElementById("log").textContent = L.join("\n"); }
+log("Browser: " + navigator.userAgent);
+log("Secure page: " + window.isSecureContext + " · in a frame: " + (window.top !== window.self) + " · standalone: " + !!navigator.standalone);
+log("Compass ask available: " + (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function"));
+log("Motion ask available: " + (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function"));
+window.addEventListener("deviceorientation", function (e) { nOr++; document.getElementById("or").textContent = nOr;
+  if (e.webkitCompassHeading != null) document.getElementById("hd").textContent = Math.round(e.webkitCompassHeading) + "°";
+  else if (e.alpha != null) document.getElementById("hd").textContent = "α " + Math.round(e.alpha);
+  if (nOr === 1) log("First compass reading: webkitCompassHeading=" + e.webkitCompassHeading + " alpha=" + e.alpha + " absolute=" + e.absolute); });
+window.addEventListener("devicemotion", function (e) { nMo++; document.getElementById("mo").textContent = nMo; if (nMo === 1) log("First motion reading arrived"); });
+function askCompass() {
+  log("Button 1 tapped");
+  if (typeof DeviceOrientationEvent === "undefined") { log("DeviceOrientationEvent does not exist in this browser"); return; }
+  if (typeof DeviceOrientationEvent.requestPermission !== "function") { log("No permission needed here (or not supported); waiting for readings"); return; }
+  try {
+    DeviceOrientationEvent.requestPermission().then(function (r) { log("Compass answer: " + r); }, function (err) { log("Compass ask failed: " + (err && (err.name + " " + err.message))); });
+    log("Compass ask sent");
+  } catch (err) { log("Compass ask threw: " + err); }
+}
+function askMotion() {
+  log("Button 2 tapped");
+  if (typeof DeviceMotionEvent === "undefined" || typeof DeviceMotionEvent.requestPermission !== "function") { log("No motion permission needed here (or not supported)"); return; }
+  try { DeviceMotionEvent.requestPermission().then(function (r) { log("Motion answer: " + r); }, function (err) { log("Motion ask failed: " + (err && (err.name + " " + err.message))); }); }
+  catch (err) { log("Motion ask threw: " + err); }
+}
+function askGps() {
+  log("Button 3 tapped");
+  navigator.geolocation.watchPosition(function (p) { var c = p.coords;
+    document.getElementById("gp").textContent = "±" + Math.round(c.accuracy) + " m, speed " + (c.speed == null ? "none" : c.speed.toFixed(1)) + ", direction " + (c.heading == null || isNaN(c.heading) ? "none" : Math.round(c.heading) + "°");
+    if (!window._g) { window._g = 1; log("First GPS reading: accuracy " + Math.round(c.accuracy) + " m"); } },
+    function (e) { log("Location error " + e.code + ": " + e.message); }, { enableHighAccuracy: true });
+}
+function copyIt() {
+  var t = L.join("\n") + "\nreadings: compass " + nOr + ", motion " + nMo;   // no location values included
+  if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { log("Copied."); }, function () { log("Copy failed: select the text below by hand."); });
+}
+setTimeout(function () { log("After 5 s: compass readings " + nOr + ", motion readings " + nMo); }, 5000);
+</script>
+</body>
+</html>

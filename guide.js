@@ -43,6 +43,7 @@ document.body.insertAdjacentHTML("beforeend", `
   <button id="gStrideBtn">Calibrate my stride</button>
   <button id="gToChoose" disabled>Choose a door</button>
   <button id="gSessions">My recorded sessions</button>
+  <button id="gSensorTest" onclick="location.href='sensors.html'">Sensor test page</button>
   <button id="gClose">Back to the survey map</button>
  </div>
  <div class="sc" id="scStride">
@@ -62,6 +63,7 @@ document.body.insertAdjacentHTML("beforeend", `
   <div class="viz"><svg id="gCompass2" viewBox="-100 -100 200 200" aria-hidden="true"></svg><canvas id="gPin2" width="400" height="400" aria-hidden="true"></canvas></div>
   <div class="stat" id="gFaceTxt2"></div>
   <button id="gFacing2">Where am I and which way am I facing?</button>
+  <div class="two"><button id="gShopsL2">Shops on my left</button><button id="gShopsR2">Shops on my right</button></div>
   <div id="gDoorList"></div>
   <button id="gMore">More doors</button>
   <button id="gRepeatList">Say the list again</button>
@@ -83,6 +85,7 @@ document.body.insertAdjacentHTML("beforeend", `
   <button id="gFacing">Which way am I facing?</button>
   <button class="big" id="gHint">Repeat hint</button>
   <button class="big warn" id="gAtDoor">I'm at the door (face it, then tap)</button>
+  <div class="two"><button id="gShopsL">Shops on my left</button><button id="gShopsR">Shops on my right</button></div>
   <button id="gSide">I'm crossing a side street</button>
   <button id="gCorner">I'm at a street corner</button>
   <button id="gArrivedManual">I think I've arrived</button>
@@ -145,13 +148,14 @@ function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v 
 const S = { started: false, gps: null, heading: null, headAcc: null, steps: 0, lastStepT: 0, motionOK: false, wake: null };
 function refreshStatus() {
   const g = S.gps ? `GPS ±${Math.round(S.gps.acc)} m` : "GPS: waiting";
-  const h = S.heading == null ? "Compass: waiting" : `Compass ${Math.round(S.heading)}°` + (S.headAcc > 0 ? ` (±${Math.round(S.headAcc)}°)` : "");
-  const m = S.motionOK ? `Steps counted: ${S.steps}` : "Motion: waiting";
+  const h = compassLive() ? `Compass ${Math.round(S.heading)}°` + (S.headAcc > 0 ? ` (±${Math.round(S.headAcc)}°)` : "")
+          : `<b>No-compass mode</b>: direction comes from GPS while you walk, and from the "Shops on my left/right" buttons` + (S.heading != null ? ` (now ${Math.round(S.heading)}°)` : "");
+  const m = motionLive() ? `Steps counted: ${S.steps}` : "No step counting: distance comes from GPS speed instead";
   let help = "";
-  if (S.started && (S.heading == null || !S.motionOK)) {
+  if (S.started && (!compassLive() || !motionLive())) {
     if (S.perm.orient === "denied" || S.perm.motion === "denied")
-      help = `<br><b>Compass/motion permission was refused.</b> iPhone won't ask again until Safari restarts: swipe up from the bottom, swipe Safari away, open this page again and tap Start, then tap <b>Allow</b>.`;
-    else if (S.compassWarned)
+      help = `<br><small>Guiding works without the compass. (Optional: the Sensor test page below shows why the phone isn't giving compass readings.)</small>`;
+    else if (S.compassWarned && false)
       help = `<br><b>No compass readings.</b> Check Settings → Privacy &amp; Security → Location Services → System Services → Compass Calibration is on, then tap Start again. ` +
              `Permission said: ${S.perm.orient}.`;
   }
@@ -209,13 +213,13 @@ $("gStart").onclick = startSensors;
 // if no compass readings arrive, explain why in plain words
 setTimeout(function checkCompass() { if (!S.started) { setTimeout(checkCompass, 2000); return; }
   if (S.heading == null && !S.compassWarned) { setTimeout(() => { if (S.heading == null && !S.compassWarned) { S.compassWarned = true; refreshStatus();
-    say(S.perm.orient === "denied" ? "Compass permission was refused. See the instructions on screen." : "The compass isn't sending readings yet. See the instructions on screen."); } }, 4000); } }, 2000);
+    say("No compass readings, so I'll use no-compass mode. I'll work out your direction from GPS as you walk. You can also tap Shops on my left, or Shops on my right."); } }, 4000); } }, 2000);
 
 function onGps(p) {
   const t = Date.now(), c = p.coords;
   S.gps = { t, lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, hdg: c.heading };
   rec("gps", [t, +c.latitude.toFixed(7), +c.longitude.toFixed(7), Math.round(c.accuracy * 10) / 10, c.speed == null ? null : +c.speed.toFixed(2), c.heading == null ? null : Math.round(c.heading)]);
-  if (GD) PF.gps(S.gps);
+  if (GD) { gpsMotion(S.gps); PF.gps(S.gps); }
 }
 let headX = null, headY = null;
 // Compass correction: phone compasses are often pulled 10-20 degrees off by steel shopfronts and the phone itself.
@@ -231,13 +235,16 @@ function setHeading(h, acc) {
   S.heading = (S.headRaw - (CMP.n >= 8 ? CMP.off : 0) + 360) % 360;
   if (t - (S.lastHeadRec || 0) > 500) { S.lastHeadRec = t; rec("hd", [t, Math.round(S.heading), acc == null ? null : Math.round(acc)]); }
 }
-function onOrient(e) { if (e.webkitCompassHeading != null && e.webkitCompassHeading >= 0) setHeading(e.webkitCompassHeading, e.webkitCompassAccuracy); }
+function onOrient(e) { if (e.webkitCompassHeading != null && e.webkitCompassHeading >= 0) { S.lastOrientT = Date.now(); S.headSrc = "compass"; setHeading(e.webkitCompassHeading, e.webkitCompassAccuracy); } }
+const compassLive = () => S.lastOrientT && Date.now() - S.lastOrientT < 3000;
+const motionLive = () => S.lastMotionT && Date.now() - S.lastMotionT < 3000;
 function onOrientAbs(e) { if (e.alpha != null && e.webkitCompassHeading == null) setHeading((360 - e.alpha) % 360, null); }
 
 // step detector on the size of the acceleration (works in a hand or pocket)
 const SD = { g: 9.81, s: 0, up: true, peak: 0, valley: 0, avgPeak: 1.5, last: 0, accBuf: [] };
 function onMotion(e) {
   const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
+  S.lastMotionT = Date.now();
   S.motionOK = true;
   const t = Date.now(), m = Math.hypot(a.x, a.y, a.z);
   SD.g += 0.02 * (m - SD.g); SD.s += 0.25 * ((m - SD.g) - SD.s);
@@ -270,6 +277,53 @@ function onStep(t) {
   }
 }
 
+// ---------------------------------------------------------------- no-compass mode
+// GPS gives three things: position (often 5-15 m out near buildings), speed and direction of travel.
+// Speed and direction come from the Doppler shift of the satellite signals, which stays accurate (about
+// 0.2 m/s and 10-20 degrees when walking) even when the position is pulled off. So when the phone gives no
+// compass or step readings, we move the position guesses by GPS speed x time, in the GPS direction of travel,
+// snapped to the street you're walking along. Your start door or a corner gives the absolute position.
+function setVirtualHeading(h, src) {
+  S.headSrc = src; headX = null; headY = null;           // jump straight to it, no smoothing lag
+  setHeading(h, null);
+}
+function gpsMotion(g) {
+  const prev = S.prevGps; S.prevGps = g;
+  if (compassLive() && motionLive()) return;              // normal sensors are working: nothing to do
+  if (!prev || !PF.ready()) return;
+  const dt = (g.t - prev.t) / 1000; if (dt <= 0 || dt > 5) return;
+  const spd = g.spd != null && g.spd >= 0 ? g.spd : null;
+  if (spd == null || spd < 0.35) return;                  // standing still (or no speed reading)
+  let h = g.hdg != null && g.hdg >= 0 && !isNaN(g.hdg) ? g.hdg : null;
+  if (!compassLive()) {
+    if (h == null && S.heading != null) h = S.heading;   // keep the last known direction
+    if (h == null) return;
+    const e = PF.est(), s = streetNear(e.x, e.y, 25);
+    if (s) { let d = norm180(h - s.brg); const along = Math.abs(d) < 90 ? s.brg : (s.brg + 180) % 360; if (Math.abs(norm180(h - along)) < 35) h = along; }
+    setVirtualHeading(h, "GPS direction of travel");
+  } else h = S.heading;
+  if (!motionLive()) {
+    const len = spd * dt; rec("gmove", [g.t, +len.toFixed(2), Math.round(h)]);
+    PF.step(h, len); stepHeads.push(h); if (stepHeads.length > 12) stepHeads.shift();
+  }
+}
+// "Shops on my left / right": with the street you're on, this fixes which way you're facing straight away.
+function shopsSide(side) {
+  const e = whereAmI(); if (!e) { say("I don't know where you are yet."); return; }
+  let b, z;
+  if (G.active && G.door && Math.abs(sideOf(G.door, e)) < 14) {   // on the target door's pavement: use its shopfront
+    const o = G.door.info.out; const inward = bearing(0, 0, -o[0], -o[1]);
+    b = side === "left" ? (inward + 90) % 360 : (inward + 270) % 360;
+  } else {
+    const s = streetNear(e.x, e.y, 30, true) || streetNear(e.x, e.y, 30); if (!s) { say("I can't find the street here."); return; }
+    const vx = Math.sin(rad(s.brg)), vy = Math.cos(rad(s.brg));
+    const px = e.x - s.x0, py = e.y - s.y0; z = vx * py - vy * px;          // > 0: you are left of the street centre line
+    b = (side === "left") === (z > 0) ? s.brg : (s.brg + 180) % 360;
+  }
+  setVirtualHeading(b, "you (shops on your " + side + ")"); logEv("shops_side", side + " -> " + Math.round(b));
+  beep(990, 0.1); say(`Thanks. You're facing ${cardOf(b)}.` + (G.active ? ` ${G.door.name} is ${relDir(norm180(bearing(e.x, e.y, G.door.x, G.door.y) - b))}.` : ""), true);
+}
+
 // ---------------------------------------------------------------- particle filter
 const N = 300;
 const PF = {
@@ -297,11 +351,11 @@ const PF = {
       const d2 = (p.x + p.bx - x) ** 2 + (p.y + p.by - y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) ** 0.5 + 1e-6; });
     this.norm();
   },
-  step(h) {
+  step(h, len) {
     if (!this.P) return;
-    this.stepsSinceReset++;
+    this.stepsSinceReset += len == null ? 1 : len / prefs.stride;
     for (const p of this.P) {
-      const hh = rad(h + p.hb + gauss() * 4), L = prefs.stride * p.s * (1 + gauss() * 0.06);
+      const hh = rad(h + p.hb + gauss() * 4), L = len == null ? prefs.stride * p.s * (1 + gauss() * 0.06) : len * (1 + gauss() * 0.08);
       p.x += L * Math.sin(hh); p.y += L * Math.cos(hh);
       if (inBuilding(p.x, p.y)) p.w *= 0.02;
     }
@@ -522,7 +576,7 @@ function tickLoop() {
   const dist = lat < 8 ? Math.abs(a) : Math.hypot(d.x - e.x, d.y - e.y);
   const rb = S.heading == null ? 0 : norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
   $("gDist").textContent = `${Math.round(dist)} m`;
-  $("gDir").textContent = `${relDir(rb)} · position ±${Math.round(e.sd)} m · steps ${PF.stepsSinceReset} since last reset`;
+  $("gDir").textContent = `${relDir(rb)} · position ±${Math.round(e.sd)} m · ${Math.round(PF.stepsSinceReset)} steps since last reset${S.headSrc && S.headSrc !== "compass" ? " · direction from " + S.headSrc : ""}`;
   if (now - (G.lastEstRec || 0) > 1000) { G.lastEstRec = now; rec("est", [now, +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]); }
   // ticks: faster when closer; pitch rises as you face the door
   if (ticksOn && now >= nextTick && !G.arrived) {
@@ -658,7 +712,7 @@ function turnToFace(d) {
   return "should be behind you. Turn around to face it";
 }
 function speakFacing() {
-  if (S.heading == null) { say("The compass isn't working yet. Hold the phone flat and wave it in a figure of eight."); return; }
+  if (S.heading == null) { say("I don't know your direction yet. Walk a few steps, or tap Shops on my left, or Shops on my right."); return; }
   let t = `You're facing ${cardOf(S.heading)}`;
   const me = whereAmI(); const s = me && streetNear(me.x, me.y, 25, true);
   if (s) { let dd = Math.abs(norm180(S.heading - s.brg)); dd = Math.min(dd, 180 - dd); t += dd < 30 ? `, along ${s.name}` : dd > 60 ? `, across ${s.name}` : `, at an angle to ${s.name}`; }
@@ -667,7 +721,9 @@ function speakFacing() {
   if (S.headAcc > 25) t += ". The compass is unsure: wave the phone in a figure of eight";
   say(t + ".");
 }
-$("gFacing").onclick = speakFacing; $("gFacing2").onclick = speakFacing;
+$("gFacing").onclick = speakFacing;
+$("gShopsL2").onclick = () => shopsSide("left"); $("gShopsR2").onclick = () => shopsSide("right");
+$("gShopsL").onclick = () => shopsSide("left"); $("gShopsR").onclick = () => shopsSide("right"); $("gFacing2").onclick = speakFacing;
 
 function drawCompass(svg, rb) {
   const h = S.heading;
@@ -704,7 +760,7 @@ function drawPin(cv) {
 }
 function faceText() {
   if (S.heading == null) return "Compass: waiting";
-  let t = `Facing ${cardOf(S.heading)} (${Math.round(S.heading)}°)`;
+  let t = `Facing ${cardOf(S.heading)} (${Math.round(S.heading)}°)` + (S.headSrc && S.headSrc !== "compass" ? ` – from ${S.headSrc}` : "");
   if (S.headAcc > 0) t += ` · compass ±${Math.round(S.headAcc)}°`;
   if (CMP.n >= 8 && Math.abs(CMP.off) >= 2) t += ` · corrected ${CMP.off > 0 ? "−" : "+"}${Math.abs(Math.round(CMP.off))}° from walking along the street`;
   const me = whereAmI(); if (me) t += ` · position ±${Math.round(me.sd)} m`;
@@ -747,5 +803,5 @@ $("gExportDl").onclick = () => { persist(); const txt = JSON.stringify(Object.as
 $("gClearSess").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone.")) return;
   localStorage.removeItem(STORE); SES = null; if (S.started) newSession(); sessStat(); };
 
-window.WaychainGuide = { CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
+window.WaychainGuide = { shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
 })();
