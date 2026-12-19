@@ -41,7 +41,7 @@ document.body.insertAdjacentHTML("beforeend", `
   <button class="big go" id="gStart">Start sensors and sound</button>
   <div class="stat" id="gStatus">Sensors not started.</div>
   <button class="go" id="gCompassBtn" style="display:none">Turn on compass and motion</button>
-  <button id="gStrideBtn">Calibrate my stride</button>
+  <button id="gStrideBtn">Measure stride (optional, for testing only)</button>
   <button id="gToChoose" disabled>Choose a door</button>
   <button id="gSessions">My recorded sessions</button>
   <button id="gSensorTest" onclick="location.href='sensors.html'">Sensor test page</button>
@@ -160,7 +160,7 @@ function refreshStatus() {
       help = `<br><b>No compass readings.</b> Check Settings → Privacy &amp; Security → Location Services → System Services → Compass Calibration is on, then tap Start again. ` +
              `Permission said: ${S.perm.orient}.`;
   }
-  $("gStatus").innerHTML = S.started ? `${g}<br>${h}${S.headAcc > 25 ? " – wave the phone in a figure-of-eight to improve it" : ""}<br>${m}${help}<br>Stride: ${prefs.stride.toFixed(2)} m ${prefs.stride_calibrated ? "(calibrated)" : "(default, please calibrate)"}`
+  $("gStatus").innerHTML = S.started ? `${g}<br>${h}${S.headAcc > 25 ? " – wave the phone in a figure-of-eight to improve it" : ""}<br>${m}${help}<br>Stride: ${strideNow().toFixed(2)} m (${strideSource()})`
                                      : "Sensors not started.";
   $("gToChoose").disabled = !(S.started && GD);
 }
@@ -228,6 +228,7 @@ function onGps(p) {
   S.gps = { t, lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, hdg: c.heading };
   rec("gps", [t, +c.latitude.toFixed(7), +c.longitude.toFixed(7), Math.round(c.accuracy * 10) / 10, c.speed == null ? null : +c.speed.toFixed(2), c.heading == null ? null : Math.round(c.heading)]);
   if (GD) { gpsMotion(S.gps); PF.gps(S.gps); }
+  learnStride(S.gps);
 }
 let headX = null, headY = null;
 // Compass correction: phone compasses are often pulled 10-20 degrees off by steel shopfronts and the phone itself.
@@ -272,8 +273,40 @@ function onMotion(e) {
   }
 }
 const stepHeads = [];
+// ---- stride, without asking anyone to calibrate:
+// 1) start from an average adult stride (0.70 m); 2) adjust by walking pace (quicker steps are usually longer:
+// stride ~ 0.36 + 0.19 x steps-per-second, a common published fit); 3) learn the person's own stride from GPS:
+// GPS speed is accurate even when GPS position isn't, so speed / steps-per-second = stride, averaged over many
+// steady stretches and remembered on this phone. A manual calibration, if someone does one, overrides all three.
+const stepTimes = [];
+function cadence() {
+  const now = Date.now(), r = stepTimes.filter(t => now - t < 6000);
+  if (r.length < 5 || now - r[r.length - 1] > 1500) return null;
+  const c = (r.length - 1) / ((r[r.length - 1] - r[0]) / 1000);
+  return c > 1.0 && c < 3.0 ? c : null;
+}
+function strideNow() {
+  if (prefs.stride_calibrated) return prefs.stride;
+  if ((prefs.auto_n || 0) >= 10) return prefs.auto_stride;
+  const cad = cadence(), pace = cad ? Math.max(0.5, Math.min(0.9, 0.36 + 0.19 * cad)) : 0.70;
+  if ((prefs.auto_n || 0) > 0) { const w = prefs.auto_n / 10; return w * prefs.auto_stride + (1 - w) * pace; }  // blend in early GPS samples
+  return pace;
+}
+const strideSource = () => prefs.stride_calibrated ? "measured" : (prefs.auto_n || 0) >= 10 ? `learnt from GPS (${prefs.auto_n} samples)` : (prefs.auto_n || 0) > 0 ? `learning (${prefs.auto_n} of 10 GPS samples)` : "average, adjusted for walking pace";
+function learnStride(g) {
+  if (prefs.stride_calibrated || !motionLive()) return;
+  const cad = cadence(), spd = g.spd;
+  if (!cad || spd == null || spd < 0.6 || spd > 2.5 || g.acc > 20) return;
+  if (stepHeads.length >= 6) { const last = stepHeads.slice(-6); if (Math.max(...last.map(v => Math.abs(norm180(v - last[5])))) > 15) return; }  // steady, straight walking only
+  const sample = spd / cad; if (sample < 0.4 || sample > 1.0) return;
+  const n = prefs.auto_n || 0, a = Math.max(0.12, 1 / (n + 1));
+  prefs.auto_stride = n ? prefs.auto_stride + a * (sample - prefs.auto_stride) : sample; prefs.auto_n = n + 1;
+  rec("stride", [g.t, +sample.toFixed(3), +prefs.auto_stride.toFixed(3), +cad.toFixed(2), +spd.toFixed(2)]);
+  if (prefs.auto_n % 5 === 0) savePrefs();
+  PF.retro();
+}
 function onStep(t) {
-  S.steps++; rec("step", t);
+  S.steps++; rec("step", t); stepTimes.push(t); if (stepTimes.length > 30) stepTimes.shift();
   if (STR.on) { STR.n++; $("gStrLive").textContent = STR.n + " steps detected"; }
   if (S.heading == null || !GD) return;
   PF.step(S.heading);
@@ -343,9 +376,9 @@ const PF = {
     for (let i = 0; i < N; i++) {
       let px, py, k = 0;
       do { px = x + gauss() * sd; py = y + gauss() * sd; k++; } while (inBuilding(px, py) && k < 20);
-      this.P.push({ x: px, y: py, hb: gauss() * 8, s: 1 + gauss() * 0.08, bx: gauss() * biasSd, by: gauss() * biasSd, w: 1 / N });
+      this.P.push({ x: px, y: py, hb: gauss() * 8, s: 1 + gauss() * 0.12, bx: gauss() * biasSd, by: gauss() * biasSd, w: 1 / N });
     }
-    this.stepsSinceReset = 0; this.lastReset = { t: Date.now(), why }; logEv("reset", why);
+    this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0]; this.lastReset = { t: Date.now(), why }; logEv("reset", why);
   },
   ready() { return !!this.P; },
   gps(g) {
@@ -362,9 +395,11 @@ const PF = {
   },
   step(h, len) {
     if (!this.P) return;
-    this.stepsSinceReset += len == null ? 1 : len / prefs.stride;
+    this.stepsSinceReset += len == null ? 1 : len / strideNow();
+    if (len == null) { const s0 = strideNow(), ux = Math.sin(rad(h)), uy = Math.cos(rad(h));
+      this.U[0] += ux; this.U[1] += uy; this.Dused[0] += s0 * ux; this.Dused[1] += s0 * uy; }
     for (const p of this.P) {
-      const hh = rad(h + p.hb + gauss() * 4), L = len == null ? prefs.stride * p.s * (1 + gauss() * 0.06) : len * (1 + gauss() * 0.08);
+      const hh = rad(h + p.hb + gauss() * 4), L = len == null ? strideNow() * p.s * (1 + gauss() * 0.06) : len * (1 + gauss() * 0.08);
       p.x += L * Math.sin(hh); p.y += L * Math.cos(hh);
       if (inBuilding(p.x, p.y)) p.w *= 0.02;
     }
@@ -390,7 +425,7 @@ const PF = {
     if (!best || bd > maxD) { logEv("junction_not_found", why); return false; }
     this.P.forEach(p => { const d2 = (p.x - best.x) ** 2 + (p.y - best.y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) + 1e-9;
       if (Math.abs(p.bx) + Math.abs(p.by) < 0.01) { p.bx = gauss() * 8; p.by = gauss() * 8; } });
-    this.norm(); this.stepsSinceReset = 0; this.lastReset = { t: Date.now(), why: why + ": " + best.names.join(" / ") };
+    this.norm(); this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0]; this.lastReset = { t: Date.now(), why: why + ": " + best.names.join(" / ") };
     logEv("junction_reset", this.lastReset.why + ` (moved ${bd.toFixed(1)} m)`);
     return true;
   },
@@ -405,6 +440,14 @@ const PF = {
     for (let m = 0; m < N; m++) { while (u > c && i < N - 1) { i++; c += this.P[i].w; } const p = this.P[i];
       out.push({ x: p.x + gauss() * 0.3, y: p.y + gauss() * 0.3, hb: p.hb + gauss() * 1, s: p.s + gauss() * 0.01, bx: p.bx + gauss() * 0.2, by: p.by + gauss() * 0.2, w: 1 / N }); u += step; }
     this.P = out;
+  },
+  // the stride estimate improved: re-measure every step since the last door/corner with the new stride
+  retro() {
+    if (!this.P || !this.U) return;
+    const s = strideNow(), dx = s * this.U[0] - this.Dused[0], dy = s * this.U[1] - this.Dused[1];
+    if (Math.hypot(dx, dy) < 0.05) return;
+    for (const p of this.P) { p.x += p.s * dx; p.y += p.s * dy; if (inBuilding(p.x, p.y)) p.w *= 0.05; }
+    this.Dused = [s * this.U[0], s * this.U[1]]; this.norm();
   },
   est() {
     let x = 0, y = 0; for (const p of this.P) { x += p.w * p.x; y += p.w * p.y; }
@@ -476,9 +519,9 @@ function snapshot(door, why) {
     door_map_lat: door.lat, door_map_lon: door.lon,
     gps: g ? { lat: +g.lat.toFixed(7), lon: +g.lon.toFixed(7), acc_m: Math.round(g.acc * 10) / 10, age_s: Math.round((Date.now() - g.t) / 100) / 10 } : null,
     heading_deg: S.heading == null ? null : Math.round(S.heading), compass_acc_deg: S.headAcc,
-    steps_since_reset: PF.stepsSinceReset, metres_since_reset: +(PF.stepsSinceReset * prefs.stride).toFixed(1), last_reset: PF.lastReset,
+    steps_since_reset: PF.stepsSinceReset, metres_since_reset: +(PF.stepsSinceReset * strideNow()).toFixed(1), last_reset: PF.lastReset,
     fused: e ? (() => { const [la, lo] = xy2ll(e.x, e.y); return { lat: +la.toFixed(7), lon: +lo.toFixed(7), spread_m: +e.sd.toFixed(1) }; })() : null,
-    fused_to_map_door_m: e ? +Math.hypot(e.x - door.x, e.y - door.y).toFixed(1) : null, stride_m: prefs.stride,
+    fused_to_map_door_m: e ? +Math.hypot(e.x - door.x, e.y - door.y).toFixed(1) : null, stride_m: +strideNow().toFixed(3), stride_source: strideSource(),
     compass_raw_deg: S.headRaw == null ? null : Math.round(S.headRaw), compass_correction_deg: CMP.n >= 8 ? +CMP.off.toFixed(1) : 0,
     facing: facingCheck(door, e) };
   SES.at_door.push(s); if (G.active && G.att) G.att.at_door.push(s); persist();
@@ -566,7 +609,7 @@ function startGuide(d) {
   G.att.meta = { id: "a" + Date.now(), started: new Date().toISOString(), door: { id: d.id, osm_id: d.osm_id, name: d.name, lat: d.lat, lon: d.lon,
                  method: d.method, confidence: d.confidence, status: d.status, frontage: d.info.frontage, out: d.info.out },
                  start: { est: { x: +e.x.toFixed(2), y: +e.y.toFixed(2), sd: +e.sd.toFixed(2) }, gps: S.gps ? { lat: S.gps.lat, lon: S.gps.lon, acc: S.gps.acc } : null,
-                          last_reset: PF.lastReset, steps_since_reset: PF.stepsSinceReset }, stride_m: prefs.stride, origin: O };
+                          last_reset: PF.lastReset, steps_since_reset: PF.stepsSinceReset }, stride_m: +strideNow().toFixed(3), stride_source: strideSource(), origin: O };
   logEv("guide_start", d.name);
   show("scGuide"); $("gTarget").textContent = d.name; $("gMute").textContent = "Ticks on"; ticksOn = true;
   hint(true); clearInterval(loop); loop = setInterval(tickLoop, 100);
@@ -670,8 +713,8 @@ $("gStepPlus").onclick = () => { RES.steps++; $("gStepN").textContent = RES.step
 $("gResAtDoor").onclick = () => { snapshot(G.door, "at_real_door_after_arrival"); logEv("at_door_tap_after", G.door.name); beep(1200, 0.15); say("Saved: you are at the real door."); };
 $("gResSave").onclick = () => {
   if (!RES.outcome) { say("Please choose a result first."); return; }
-  G.att.meta.result = { outcome: RES.outcome, steps_from_door: RES.steps, short_or_past: RES.dir, certainty: RES.sure, stride_m: prefs.stride,
-                        metres_from_door: +(RES.steps * prefs.stride).toFixed(2), t: new Date().toISOString() };
+  G.att.meta.result = { outcome: RES.outcome, steps_from_door: RES.steps, short_or_past: RES.dir, certainty: RES.sure, stride_m: +strideNow().toFixed(3), stride_source: strideSource(),
+                        metres_from_door: +(RES.steps * strideNow()).toFixed(2), t: new Date().toISOString() };
   endAttempt(); say("Saved."); showChoose(false);
 };
 function endAttempt() {
@@ -831,5 +874,5 @@ $("gClearSess").onclick = () => { if (!confirm("Delete all recorded sessions on 
   ALL = []; localStorage.removeItem(STORE); if (DB) DB.transaction("sessions", "readwrite").objectStore("sessions").clear();
   SES = null; if (S.started) newSession(); sessStat(); };
 
-window.WaychainGuide = { idbReady, loadAll, shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
+window.WaychainGuide = { strideNow, strideSource, learnStride, idbReady, loadAll, shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
 })();
