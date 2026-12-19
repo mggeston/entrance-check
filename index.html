@@ -59,12 +59,12 @@
   <button id="btnLocate" title="Centre on my location" aria-label="Centre on my location">◎</button>
   <button id="btnLayer" title="Switch map / satellite">Sat</button>
   <button id="btnHide" title="Hide answered">Hide ✓</button>
+  <button id="btnOld" title="Show old (v1) estimates for comparison">Old</button>
 </div>
 
 <div id="banner" role="status">
-  <div id="bannerText"><b>Tap the real door on the map.</b> Zoom right in. Satellite view can help.</div>
+  <div id="bannerText"><b>Tap the real door on the map.</b> Zoom right in. Satellite view can help. You can drag the marker.</div>
   <div class="row">
-    <button id="btnUseGps">I'm at the door (GPS)</button>
     <button id="btnSaveDoor" disabled>Save door</button>
     <button id="btnCancelDoor">Cancel</button>
   </div>
@@ -99,11 +99,11 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script>
 "use strict";
-const STORE = "entrance-survey-v1";
-const COLORS = { high: "#1a7f37", medium: "#b06d00", low: "#c4302b" };
+const STORE = "entrance-survey-v2"; const APP_VERSION = 2;
+const COLORS = { green: "#1a7f37", orange: "#b06d00", red: "#c4302b", high: "#1a7f37", medium: "#b06d00", low: "#c4302b" };
 const $ = id => document.getElementById(id);
 
-let data = null, features = [], markers = {}, answers = load(), selected = null;
+let data = null, oldFeatures = [], features = [], markers = {}, answers = load(), selected = null;
 let me = null, meMarker = null, meCircle = null, followMe = false, hideAnswered = false;
 let pickMode = false, pickMarker = null, pickPoint = null, pinLine = null;
 
@@ -126,8 +126,11 @@ $("btnLayer").onclick = () => { satOn = !satOn; if (satOn) { map.removeLayer(osm
 
 function markerFor(f) {
   const p = f.properties, a = answers[p.id], ll = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
-  const col = COLORS[p.confidence_level] || "#555";
+  const col = COLORS[p.confidence_colour || p.confidence_level] || "#555";
   const done = !!a;
+  if (p.method === "survey" && !done) // already surveyed on 19 Dec: black ring, white tick
+    return L.marker(ll, { icon: L.divIcon({ className: "", iconSize: [20, 20], iconAnchor: [10, 10],
+      html: '<div style="width:16px;height:16px;border-radius:50%;background:#111;border:2px solid #fff;color:#fff;font:bold 11px/16px sans-serif;text-align:center">✓</div>' }), title: p.name });
   if (p.method && p.method.startsWith("mapillary")) {
     return L.marker(ll, { icon: L.divIcon({ className: "", iconSize: [16, 16], html: `<div class="dia" style="background:${done ? "#9aa3ad" : col}"></div>` }), title: p.name });
   }
@@ -141,13 +144,23 @@ function drawMarker(f) {
   m.on("click", e => { L.DomEvent.stopPropagation(e); if (!pickMode) openSheet(f); });
   markers[id] = m;
 }
-function drawAll() { features.forEach(drawMarker); updateProgress(); }
+function drawAll() { features.forEach(drawMarker); drawOld(); updateProgress(); }
+// old (v1) estimates: small grey dots, only when "Old" is on
+let showOld = false, oldLayer = L.layerGroup();
+function drawOld() {
+  oldLayer.clearLayers();
+  if (!showOld) { map.removeLayer(oldLayer); return; }
+  oldFeatures.forEach(f => L.circleMarker([f.geometry.coordinates[1], f.geometry.coordinates[0]], { radius: 4, color: "#fff", weight: 1, fillColor: "#9aa3ad", fillOpacity: 1 })
+    .bindTooltip("Old estimate: " + (f.properties.name || "")).addTo(oldLayer));
+  oldLayer.addTo(map);
+}
+$("btnOld").onclick = () => { showOld = !showOld; $("btnOld").classList.toggle("on", showOld); drawOld(); };
 
 function updateProgress() {
-  const n = features.length, done = features.filter(f => answers[f.properties.id]).length;
+  const n = features.filter(f => f.properties.method !== "survey").length, done = features.filter(f => answers[f.properties.id] && f.properties.method !== "survey").length;
   const c = Object.values(answers).filter(a => a.verdict === "correct").length;
   const w = Object.values(answers).filter(a => a.verdict === "wrong").length;
-  $("progress").textContent = `${done}/${n} checked · ✓${c} ✗${w}` + (me ? ` · GPS ±${Math.round(me.acc)} m` : "");
+  $("progress").textContent = `${done}/${n} new checked · ✓${c} ✗${w}` + (me ? ` · GPS ±${Math.round(me.acc)} m` : "");
 }
 
 // ---------- sheet ----------
@@ -157,17 +170,24 @@ function openSheet(f) {
   const ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]);
   $("shName").textContent = p.name || "(unnamed)";
   const d = me ? ` · ${Math.round(dist(me.ll, ll))} m away` : "";
-  const method = p.method === "geometric_facing_edge" ? "Building edge" : "Mapillary photos";
-  $("shMeta").innerHTML = `<span class="pill" style="background:${COLORS[p.confidence_level]}">${esc(p.confidence_level)} ${Number(p.confidence).toFixed(2)}</span> `
-    + `${esc(method)}${d}<br>${esc([p.housenumber, p.street].filter(Boolean).join(" "))} · ${esc((p.category || "").replace(/^\w+=/, ""))}`
-    + (p.shops_in_building > 1 ? ` · ${p.shops_in_building} businesses in building` : "")
-    + (p.flags ? `<br><small>${esc(p.flags.replace(/_/g, " ").replace(/,/g, " · "))}</small>` : "");
+  const METHOD = { "unit-split": "Middle of its shop unit", "image-relative": "Read from a photo", "image-triangulated": "Mapillary photos",
+    survey: "You surveyed this door", geometric_facing_edge: "Building edge (old method)" };
+  const col = p.confidence_colour || p.confidence_level;
+  const pct = Math.round(100 * p.confidence);
+  $("shMeta").innerHTML = `<span class="pill" style="background:${COLORS[col]}">${pct}% chance within 2 m</span> `
+    + `${esc(METHOD[p.method] || p.method)}${d}`
+    + (p.status === "frontage only" ? `<br><b>Frontage only:</b> we know which shopfront, but not where the door is along it.` : "")
+    + (p.side_warning ? `<br><small>⚠ ${esc(p.side_warning)}</small>` : "")
+    + (p.freshness === "doubt" ? `<br><small>⚠ This business may have closed or changed: ${esc(p.freshness_flags || "")}</small>` : "")
+    + (p.method === "survey" ? `<br><small>${esc(p.survey_note || "")}. Model guess was ${Math.round(100 * (p.model_confidence || 0))}%.</small>` : "")
+    + `<br>${esc([p.street, p.building_type].filter(Boolean).join(" · "))}` + (p.frontage_length_m ? ` · shopfront ${p.frontage_length_m} m wide` : "");
   $("shAnswer").innerHTML = a ? `<div class="answered">Your answer: <b>${a.verdict === "cant_tell" ? "Can't tell" : a.verdict[0].toUpperCase() + a.verdict.slice(1)}</b>`
-    + (a.verdict === "wrong" && a.door_lat ? ` · real door ${a.error_m} m away (${a.door_source === "gps" ? "GPS" : "map tap"})` : "") + `. Tap a button to change it.</div>` : "";
+    + (a.verdict === "wrong" && a.door_lat ? ` · real door ${a.error_m} m away (map tap)` : "") + `. Tap a button to change it.</div>` : "";
   $("shNote").value = a?.note || "";
   $("sheet").classList.add("open");
   if (pinLine) map.removeLayer(pinLine);
-  if (p.pin_lat) pinLine = L.polyline([[p.pin_lat, p.pin_lon], ll], { color: "#333", weight: 2, dashArray: "4 4" }).addTo(map);
+  if (p.frontage_start && p.frontage_end) pinLine = L.polyline([[p.frontage_start[1], p.frontage_start[0]], [p.frontage_end[1], p.frontage_end[0]]], { color: "#0a5bd3", weight: 5, opacity: .45 }).addTo(map);
+  else if (p.pin_lat) pinLine = L.polyline([[p.pin_lat, p.pin_lon], ll], { color: "#333", weight: 2, dashArray: "4 4" }).addTo(map);
   if (a?.door_lat) { showPick(L.latLng(a.door_lat, a.door_lon)); }
   else clearPick();
   if (map.getZoom() < 18) map.setView(ll, 19); else map.panTo(ll);
@@ -178,11 +198,11 @@ $("btnClose").onclick = closeSheet;
 function record(verdict, extra = {}) {
   const f = selected, p = f.properties;
   answers[p.id] = Object.assign({
-    id: p.id, osm_id: p.osm_id, name: p.name, method: p.method, confidence: p.confidence, confidence_level: p.confidence_level,
-    size_class: p.size_class, footprint_per_shop_m2: p.footprint_per_shop_m2, shops_in_building: p.shops_in_building,
+    // NOTE: your own location is never saved or exported - only the shop's door
+    id: p.id, osm_id: p.osm_id, name: p.name, version: p.version, method: p.method, confidence: p.confidence, confidence_colour: p.confidence_colour,
+    status: p.status, unit_id: p.unit_id, building_type: p.building_type, size_class: p.size_class, frontage_length_m: p.frontage_length_m,
     est_lat: f.geometry.coordinates[1], est_lon: f.geometry.coordinates[0],
     verdict, door_lat: null, door_lon: null, door_source: null, error_m: verdict === "correct" ? 0 : null,
-    user_lat: me ? +me.ll.lat.toFixed(7) : null, user_lon: me ? +me.ll.lng.toFixed(7) : null, user_accuracy_m: me ? Math.round(me.acc) : null,
     note: $("shNote").value.trim(), answered_at: new Date().toISOString()
   }, extra);
   save(); drawMarker(f); updateProgress();
@@ -207,18 +227,13 @@ function showPick(ll) {
 function clearPick() { if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; } pickPoint = null; }
 let pickSource = "map_tap";
 map.on("click", e => { if (!pickMode) return; showPick(e.latlng); pickSource = "map_tap"; $("btnSaveDoor").disabled = false; });
-$("btnUseGps").onclick = () => {
-  if (!me) { toast("No GPS fix yet"); return; }
-  if (me.acc > 15) toast(`GPS is only ±${Math.round(me.acc)} m – a map tap may be better`);
-  showPick(me.ll); pickSource = "gps"; $("btnSaveDoor").disabled = false; map.panTo(me.ll);
-};
 function endPick() { pickMode = false; $("banner").style.display = "none"; $("topbar").style.visibility = "visible"; }
 $("btnCancelDoor").onclick = () => { endPick(); if (selected) openSheet(selected); };
 $("btnSaveDoor").onclick = () => {
   if (!pickPoint || !selected) return;
   const est = L.latLng(selected.geometry.coordinates[1], selected.geometry.coordinates[0]);
   record("wrong", { door_lat: +pickPoint.lat.toFixed(7), door_lon: +pickPoint.lng.toFixed(7), door_source: pickSource,
-    error_m: +dist(est, pickPoint).toFixed(1), door_gps_accuracy_m: pickSource === "gps" ? Math.round(me.acc) : null });
+    error_m: +dist(est, pickPoint).toFixed(1) });
   toast(`Saved: wrong, door ${answers[selected.properties.id].error_m} m away`);
   endPick(); closeSheet();
 };
@@ -244,7 +259,7 @@ map.on("dragstart", () => { if (followMe) { followMe = false; $("btnLocate").cla
 
 $("btnNext").onclick = () => {
   const from = me ? me.ll : map.getCenter();
-  const todo = features.filter(f => !answers[f.properties.id]);
+  const todo = features.filter(f => !answers[f.properties.id] && f.properties.method !== "survey");
   if (!todo.length) { toast("All done!"); return; }
   todo.sort((a, b) => dist(from, L.latLng(a.geometry.coordinates[1], a.geometry.coordinates[0])) - dist(from, L.latLng(b.geometry.coordinates[1], b.geometry.coordinates[0])));
   openSheet(todo[0]);
@@ -253,7 +268,7 @@ $("btnHide").onclick = () => { hideAnswered = !hideAnswered; $("btnHide").classL
 
 // ---------- export ----------
 function exportPayload() {
-  return { app: "entrance-check", version: 1, exported_at: new Date().toISOString(), dataset_generated: data?.generated ?? null,
+  return { app: "entrance-check", version: APP_VERSION, contains_your_location: false, exported_at: new Date().toISOString(), dataset_generated: data?.generated ?? null,
     total_estimates: features.length, answers: Object.values(answers) };
 }
 function exportText() { return JSON.stringify(exportPayload(), null, 1); }
@@ -282,7 +297,9 @@ $("btnClear").onclick = () => {
 
 // ---------- load data ----------
 fetch("entrances.geojson", { cache: "no-cache" }).then(r => r.json()).then(fc => {
-  data = fc; features = fc.features;
+  data = fc;
+  features = fc.features.filter(f => (f.properties.version || "v2") === "v2");
+  oldFeatures = fc.features.filter(f => f.properties.version === "v1");
   drawAll();
   const b = L.latLngBounds(features.map(f => [f.geometry.coordinates[1], f.geometry.coordinates[0]]));
   if (b.isValid()) map.fitBounds(b, { padding: [20, 20] });
