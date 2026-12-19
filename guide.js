@@ -41,6 +41,7 @@ document.body.insertAdjacentHTML("beforeend", `
   <button class="big go" id="gStart">Start sensors and sound</button>
   <div class="stat" id="gStatus">Sensors not started.</div>
   <button class="go" id="gCompassBtn" style="display:none">Turn on compass and motion</button>
+  <button id="gSpeechMode"></button>
   <button id="gStrideBtn">Measure stride (optional, for testing only)</button>
   <button id="gToChoose" disabled>Choose a door</button>
   <button id="gSessions">My recorded sessions</button>
@@ -95,12 +96,13 @@ document.body.insertAdjacentHTML("beforeend", `
   <button id="gDebug">Show tracking on map</button>
  </div>
  <div class="sc" id="scResult">
-  <h1>Where are you really?</h1>
+  <h1>For the sighted helper: where is the real door?</h1>
+  <p><small>The walker can't see the door, so the person with them fills this in.</small></p>
   <p id="gResFor"></p>
   <h2>1. Result</h2>
   <div id="gOutcome"></div>
   <h2>2. Steps from the real door</h2>
-  <div class="two"><button id="gStepMinus">−</button><div class="huge" id="gStepN" style="flex:1;text-align:center">0</div><button id="gStepPlus">+</button></div>
+  <div class="two"><button id="gStepMinus" aria-label="One step fewer">−</button><div class="huge" id="gStepN" aria-live="polite" style="flex:1;text-align:center">0</div><button id="gStepPlus" aria-label="One step more">+</button></div>
   <div class="two"><button id="gShort">Short of it</button><button id="gPast">Past it</button><button id="gBeside">At it</button></div>
   <h2>3. How sure are you?</h2>
   <div class="two"><button id="gSure">Sure</button><button id="gRough">Roughly</button><button id="gGuess">Guess</button></div>
@@ -119,10 +121,14 @@ document.body.insertAdjacentHTML("beforeend", `
  </div>
 </div>`);
 document.getElementById("topbar").insertAdjacentHTML("beforeend", `<button id="btnGuide">Guide</button>`);
+document.body.insertAdjacentHTML("beforeend", `<div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>`);
+function speechLabel() { $("gSpeechMode").textContent = prefs.speech === "voiceover" ? "Spoken by: VoiceOver (tap to use the app's own voice)" : "Spoken by: the app's own voice (tap if you use VoiceOver)"; }
 const screens = ["scSetup", "scStride", "scChoose", "scAtDoorPick", "scGuide", "scResult", "scSessions"];
-function show(id) { $("gd").classList.add("open"); screens.forEach(s => $(s).classList.toggle("on", s === id)); window.scrollTo(0, 0); $("gd").scrollTop = 0; }
+function hideBehind(on) { for (const el of document.body.children) { if (el.id === "gd" || el.tagName === "SCRIPT" || el.id === "gLive") continue;
+  if (on) { el.setAttribute("aria-hidden", "true"); el.inert = true; } else { el.removeAttribute("aria-hidden"); el.inert = false; } } }
+function show(id) { $("gd").classList.add("open"); hideBehind(true); screens.forEach(s => $(s).classList.toggle("on", s === id)); window.scrollTo(0, 0); $("gd").scrollTop = 0; }
 $("btnGuide").onclick = () => { show("scSetup"); refreshStatus(); };
-$("gClose").onclick = () => { $("gd").classList.remove("open"); };
+$("gClose").onclick = () => { $("gd").classList.remove("open"); hideBehind(false); };
 
 // ---------------------------------------------------------------- geometry
 let GD = null, O = null, grid = new Map(), CELL = 25;
@@ -149,7 +155,7 @@ function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v 
 const S = { started: false, gps: null, heading: null, headAcc: null, steps: 0, lastStepT: 0, motionOK: false, wake: null };
 function refreshStatus() {
   const g = S.gps ? `GPS ±${Math.round(S.gps.acc)} m` : "GPS: waiting";
-  const h = compassLive() ? `Compass ${Math.round(S.heading)}°` + (S.headAcc > 0 ? ` (±${Math.round(S.headAcc)}°)` : "")
+  const h = !compassLive() && S.startT && Date.now() - S.startT < 5000 ? "Compass: starting…" : compassLive() ? `Compass ${Math.round(S.heading)}°` + (S.headAcc > 0 ? ` (±${Math.round(S.headAcc)}°)` : "")
           : `<b>No-compass mode</b>: direction comes from GPS while you walk, and from the "Shops on my left/right" buttons` + (S.heading != null ? ` (now ${Math.round(S.heading)}°)` : "");
   const m = motionLive() ? `Steps counted: ${S.steps}` : "No step counting: distance comes from GPS speed instead";
   let help = "";
@@ -198,7 +204,7 @@ function startSensors() {
   return pO.then(() => ask(window.DeviceMotionEvent, "motion")).then(afterPermission, afterPermission);
 }
 async function afterPermission() {
-  logEv("permissions", JSON.stringify(S.perm));
+  logEv("permissions", JSON.stringify(S.perm)); S.startT = S.startT || Date.now();
   if (!S.started) {
     window.addEventListener("devicemotion", onMotion);
     window.addEventListener("deviceorientation", onOrient);
@@ -213,6 +219,7 @@ async function afterPermission() {
 async function keepAwake() { try { if ("wakeLock" in navigator) { S.wake = await navigator.wakeLock.request("screen"); } } catch (e) {} }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.started) keepAwake(); else if (G.active) logEv("page_hidden", ""); });
 $("gStart").onclick = startSensors;
+speechLabel(); $("gSpeechMode").onclick = () => { prefs.speech = prefs.speech === "voiceover" ? "app" : "voiceover"; savePrefs(); speechLabel(); say("Speech will now come from " + (prefs.speech === "voiceover" ? "VoiceOver." : "the app's own voice.")); };
 $("gCompassBtn").onclick = () => {
   if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === "function")
     DeviceOrientationEvent.requestPermission().then(r => { S.perm.orient = r; logEv("permissions_retry", r); refreshStatus(); }, err => { S.perm.orient = "error " + err; refreshStatus(); });
@@ -241,7 +248,7 @@ function setHeading(h, acc) {
   const a = 0.25, x = Math.sin(rad(h)), y = Math.cos(rad(h));
   headX = headX == null ? x : headX + a * (x - headX); headY = headY == null ? y : headY + a * (y - headY);
   S.headRaw = (deg(Math.atan2(headX, headY)) + 360) % 360; S.headAcc = acc;
-  S.heading = (S.headRaw - (CMP.n >= 8 ? CMP.off : 0) + 360) % 360;
+  S.heading = S.headRaw;
   if (t - (S.lastHeadRec || 0) > 200) { S.lastHeadRec = t; rec("hd", [t, Math.round(S.heading), acc == null ? null : Math.round(acc), Math.round(S.headRaw), S.tilt ? S.tilt[0] : null, S.tilt ? S.tilt[1] : null]); }
 }
 function onOrient(e) { if (e.beta != null) S.tilt = [Math.round(e.beta), Math.round(e.gamma)];
@@ -466,7 +473,13 @@ function chime() { beep(660, 0.25, 0.3, 0); beep(880, 0.25, 0.3, 0.18); beep(132
 let voice = null;
 function pickVoice() { const v = speechSynthesis.getVoices(); voice = v.find(x => x.lang === "en-GB") || v.find(x => x.lang && x.lang.startsWith("en")) || null; }
 if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function fixUnits(t) { return t.replace(/\b1 metres\b/g, "1 metre"); }
 function say(text, interrupt = true) {
+  text = fixUnits(text);
+  if (prefs.speech === "voiceover") {     // VoiceOver reads it, so the two voices don't talk over each other
+    const L = $("gLive"); L.textContent = ""; setTimeout(() => { L.textContent = text; }, 60);
+    if (G.active) rec("said", [Date.now(), text]); return;
+  }
   if (!("speechSynthesis" in window)) return;
   if (interrupt) speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text); if (voice) u.voice = voice; u.lang = "en-GB"; u.rate = 1.05;
@@ -522,7 +535,7 @@ function snapshot(door, why) {
     steps_since_reset: PF.stepsSinceReset, metres_since_reset: +(PF.stepsSinceReset * strideNow()).toFixed(1), last_reset: PF.lastReset,
     fused: e ? (() => { const [la, lo] = xy2ll(e.x, e.y); return { lat: +la.toFixed(7), lon: +lo.toFixed(7), spread_m: +e.sd.toFixed(1) }; })() : null,
     fused_to_map_door_m: e ? +Math.hypot(e.x - door.x, e.y - door.y).toFixed(1) : null, stride_m: +strideNow().toFixed(3), stride_source: strideSource(),
-    compass_raw_deg: S.headRaw == null ? null : Math.round(S.headRaw), compass_correction_deg: CMP.n >= 8 ? +CMP.off.toFixed(1) : 0,
+    compass_raw_deg: S.headRaw == null ? null : Math.round(S.headRaw), compass_correction_deg: 0, compass_street_diff_logged: +CMP.off.toFixed(1),
     facing: facingCheck(door, e) };
   SES.at_door.push(s); if (G.active && G.att) G.att.at_door.push(s); persist();
   return s;
@@ -569,7 +582,7 @@ function nearest(n) {
   return doorsList().map(d => Object.assign(d, { dist: Math.hypot(d.x - me.x, d.y - me.y) })).sort((a, b) => a.dist - b.dist).slice(0, n);
 }
 const tag = d => d.method === "survey" ? "" : (d.status === "frontage only" ? ", frontage only" : "");
-function showChoose(speak = true) {
+function showChoose(speak = true, prefix = "") {
   show("scChoose");
   const me = whereAmI();
   const gpsOnly = PF.lastReset && /gps/.test(PF.lastReset.why);
@@ -582,7 +595,7 @@ function showChoose(speak = true) {
     b.textContent = `${d.name}, ${Math.round(d.dist)} m${tag(d)}`; b.onclick = () => startGuide(d);
     $("gDoorList").appendChild(b);
   });
-  if (speak && L.length) say("Doors nearby: " + L.map(d => `${d.name}, ${Math.round(d.dist)} metres${tag(d)}`).join(". ") + ".");
+  if (speak && L.length) say(prefix + "Doors nearby: " + L.map(d => `${d.name}, ${Math.round(d.dist)} metres${tag(d)}`).join(". ") + ".");
 }
 $("gToChoose").onclick = () => { listCount = 6; showChoose(); };
 $("gMore").onclick = () => { listCount += 6; showChoose(); };
@@ -592,7 +605,7 @@ $("gAtDoorNow").onclick = () => {
   show("scAtDoorPick"); $("gAtDoorList").innerHTML = "";
   nearest(8).forEach(d => { const b = document.createElement("button"); b.className = "big"; b.textContent = `${d.name}, ${Math.round(d.dist)} m`;
     b.onclick = () => { snapshot(d, "standing_at_door_start"); const o = d.info.out;
-      PF.init(d.x + o[0] * 1.0, d.y + o[1] * 1.0, 2.5, "start_at_door: " + d.name, 10); beep(880, 0.1); say(`Saved. Tracking from ${d.name}.`); showChoose(false); };
+      PF.init(d.x + o[0] * 1.0, d.y + o[1] * 1.0, 2.5, "start_at_door: " + d.name, 10); beep(880, 0.1); showChoose(true, `Saved. Tracking from ${d.name}. `); };
     $("gAtDoorList").appendChild(b); });
   say("Which door are you at? " + nearest(8).map(d => d.name).join(", "));
 };
@@ -624,29 +637,123 @@ function walkSign() { // +1 if walking towards the frontage's "plus" direction
   if (S.heading == null) return 1; const f = G.door.info.fdir; const hx = Math.sin(rad(S.heading)), hy = Math.cos(rad(S.heading));
   return hx * f[0] + hy * f[1] >= 0 ? 1 : -1;
 }
+// Which way to walk. On the door's own pavement (in front of its shopfront) you walk ALONG the shops,
+// not straight at the door through the buildings; only in the last 3 m (or off that pavement) do we point at the door.
+// ---- route finding: a walkable path round the buildings to a point 1 m in front of the door ----
+const CELLM = 0.5, ROADK = new Set(["primary", "secondary", "tertiary", "trunk", "residential", "unclassified", "living_street"]);
+function blockedPt(x, y) {   // inside a building, or within 0.4 m of one
+  return inBuilding(x, y) || inBuilding(x + 0.4, y) || inBuilding(x - 0.4, y) || inBuilding(x, y + 0.4) || inBuilding(x, y - 0.4);
+}
+// within 1.1 m of a wall: allowed, but routes prefer the middle of the pavement (position is only known to 1-3 m)
+function nearWall(x, y) { for (let a = 0; a < 8; a++) { const t = a * Math.PI / 4; if (inBuilding(x + 1.1 * Math.cos(t), y + 1.1 * Math.sin(t))) return true; } return false; }
+function clearLine(x0, y0, x1, y1, wide) { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.25); for (let i = 1; i < n; i++) { const x = x0 + (x1 - x0) * i / n, y = y0 + (y1 - y0) * i / n; if (blockedPt(x, y) || (wide && nearWall(x, y))) return false; } return true; }
+function findPath(sx, sy, gx, gy) {
+  const m = 25, x0 = Math.min(sx, gx) - m, y0 = Math.min(sy, gy) - m, W_ = Math.ceil((Math.max(sx, gx) + m - x0) / CELLM), H_ = Math.ceil((Math.max(sy, gy) + m - y0) / CELLM);
+  if (W_ * H_ > 250000) return null;
+  const idx = (i, j) => j * W_ + i, cx = i => x0 + (i + 0.5) * CELLM, cy = j => y0 + (j + 0.5) * CELLM;
+  const blk = new Int8Array(W_ * H_).fill(-1), cost = new Float32Array(W_ * H_).fill(Infinity), from = new Int32Array(W_ * H_).fill(-1), done = new Uint8Array(W_ * H_);
+  const isBlk = k => { if (blk[k] < 0) { const i = k % W_, j = (k / W_) | 0; blk[k] = blockedPt(cx(i), cy(j)) ? 1 : 0;
+      if (!blk[k]) { const s = streetNear(cx(i), cy(j), 3); if (s && ROADK.has(s.kind)) blk[k] = 2; else if (nearWall(cx(i), cy(j))) blk[k] = 3; } } return blk[k]; };   // 2 = roadway (costly), 3 = close to a wall (avoid)
+  const si = Math.floor((sx - x0) / CELLM), sj = Math.floor((sy - y0) / CELLM), gi = Math.floor((gx - x0) / CELLM), gj = Math.floor((gy - y0) / CELLM);
+  const S0 = idx(si, sj), G0 = idx(gi, gj), h = k => { const i = k % W_, j = (k / W_) | 0, dx = Math.abs(i - gi), dy = Math.abs(j - gj); return (Math.max(dx, dy) + 0.414 * Math.min(dx, dy)) * CELLM; };
+  const open = [[h(S0), S0]]; cost[S0] = 0; blk[S0] = 0; blk[G0] = 0;
+  const push = it => { open.push(it); let n = open.length - 1; while (n > 0) { const q = (n - 1) >> 1; if (open[q][0] <= open[n][0]) break; [open[q], open[n]] = [open[n], open[q]]; n = q; } };
+  const pop = () => { const top = open[0], last = open.pop(); if (open.length) { open[0] = last; let n = 0; for (;;) { const l = 2 * n + 1, r = l + 1; let s = n;
+      if (l < open.length && open[l][0] < open[s][0]) s = l; if (r < open.length && open[r][0] < open[s][0]) s = r; if (s === n) break; [open[s], open[n]] = [open[n], open[s]]; n = s; } } return top; };
+  let it = 0;
+  while (open.length && it++ < 200000) {
+    const [, k] = pop(); if (done[k]) continue; done[k] = 1; if (k === G0) break;
+    const i = k % W_, j = (k / W_) | 0;
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { if (!di && !dj) continue;
+      const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= W_ || nj >= H_) continue; const nk = idx(ni, nj); const b = isBlk(nk); if (b === 1) continue;
+      const step = (di && dj ? 1.414 : 1) * CELLM * (b === 2 ? 6 : b === 3 ? 4 : 1), nc = cost[k] + step;
+      if (nc < cost[nk]) { cost[nk] = nc; from[nk] = k; push([nc + h(nk), nk]); } }
+  }
+  if (from[G0] < 0 && G0 !== S0) return null;
+  const pts = []; for (let k = G0; k >= 0; k = from[k]) { pts.push([cx(k % W_), cy((k / W_) | 0)]); if (k === S0) break; }
+  pts.reverse(); pts[0] = [sx, sy]; pts[pts.length - 1] = [gx, gy];
+  const out = [pts[0]]; let a = 0;                       // straighten: keep only the corners you actually need
+  while (a < pts.length - 1) { let b = pts.length - 1; while (b > a + 1 && !clearLine(pts[a][0], pts[a][1], pts[b][0], pts[b][1], true)) b--; out.push(pts[b]); a = b; }
+  return out;
+}
+function pathLen(P) { let L = 0; for (let i = 1; i < P.length; i++) L += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); return L; }
+function getPath(d, e) {
+  const gx = d.x + d.info.out[0] * 1.0, gy = d.y + d.info.out[1] * 1.0, now = Date.now(), C = G.pathCache;
+  if (C && C.door === d.id && now - C.t < 2500 && Math.hypot(C.sx - e.x, C.sy - e.y) < 2) return C.P;
+  let sx = e.x, sy = e.y;
+  if (blockedPt(sx, sy)) { for (let r = 0.5; r <= 4; r += 0.5) { let ok = false; for (let a = 0; a < 16 && !ok; a++) { const tx = e.x + r * Math.cos(a * Math.PI / 8), ty = e.y + r * Math.sin(a * Math.PI / 8); if (!blockedPt(tx, ty)) { sx = tx; sy = ty; ok = true; } } if (ok) break; } }
+  const P = findPath(sx, sy, gx, gy); G.pathCache = { door: d.id, t: now, sx: e.x, sy: e.y, P };
+  if (P) rec("route", [now, P.map(q => [+q[0].toFixed(1), +q[1].toFixed(1)])]);
+  return P;
+}
+function sideWalls(x, y, brg) {   // which side has buildings close by, as you walk in direction brg
+  const lx = -Math.cos(rad(brg)), ly = Math.sin(rad(brg));    // unit vector to your left
+  const L = [1.5, 2.5, 3.5].some(r => inBuilding(x + lx * r, y + ly * r)), R = [1.5, 2.5, 3.5].some(r => inBuilding(x - lx * r, y - ly * r));
+  return L && !R ? "left" : R && !L ? "right" : null;
+}
+function clockOf(rb) { const h = Math.round(((rb % 360) + 360) % 360 / 30) % 12; return h === 0 ? 12 : h; }
+function route(d, e) {
+  const dist = Math.hypot(d.x - e.x, d.y - e.y), o = d.info.out;
+  const ax = dist > 2 ? d.x + o[0] * 1.5 : d.x, ay = dist > 2 ? d.y + o[1] * 1.5 : d.y;
+  return { mode: "direct", brg: bearing(e.x, e.y, ax, ay), dist };
+}
+function routePath(d, e) {   // (not used: walkable-route finder kept for later)
+  const near = Math.hypot(d.x - e.x, d.y - e.y);
+  if (near > 3.5) {
+    const P = G.active ? getPath(d, e) : null;
+    if (P && P.length >= 2) {
+      // aim at a point 4 m ahead along the path; warn about the next bend within 12 m
+      let acc = 0, aim = P[P.length - 1];
+      for (let i = 1; i < P.length; i++) { const sl = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+        if (acc + sl >= 2.5) { const t = (2.5 - acc) / sl; aim = [P[i - 1][0] + (P[i][0] - P[i - 1][0]) * t, P[i - 1][1] + (P[i][1] - P[i - 1][1]) * t]; break; } acc += sl; }
+      const brg = bearing(e.x, e.y, aim[0], aim[1]);
+      let bend = null, d0 = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]);
+      for (let i = 1; i < P.length - 1 && d0 < 12; i++) {
+        const b1 = bearing(P[i - 1][0], P[i - 1][1], P[i][0], P[i][1]), b2 = bearing(P[i][0], P[i][1], P[i + 1][0], P[i + 1][1]), tn = norm180(b2 - b1);
+        if (Math.abs(tn) > 35) { bend = { at: d0, dir: tn < 0 ? "left" : "right", sharp: Math.abs(tn) > 70 }; break; }
+        d0 += Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]);
+      }
+      return { mode: "path", brg, dist: pathLen(P), shops: sideWalls(e.x, e.y, brg), bend };
+    }
+  }
+  return routeStraight(d, e);
+}
+function routeStraight(d, e) {
+  const a = alongOf(d, e), s = sideOf(d, e), f = d.info.fdir, o = d.info.out;
+  if (s > -1 && s < 14 && Math.abs(a) > 3) {
+    const w = a > 0 ? [-f[0], -f[1]] : [f[0], f[1]], inn = [-o[0], -o[1]];
+    const z = w[0] * inn[1] - w[1] * inn[0];            // > 0: the shops are on your left as you walk
+    return { mode: "along", brg: bearing(0, 0, w[0], w[1]), dist: Math.abs(a), shops: z > 0 ? "left" : "right" };
+  }
+  return { mode: "direct", brg: bearing(e.x, e.y, d.x, d.y), dist: s > -1 && s < 8 ? Math.abs(a) : Math.hypot(d.x - e.x, d.y - e.y) };
+}
+function turnWords(rb) {
+  const a = Math.abs(rb), s = rb < 0 ? "left" : "right";
+  if (a <= 30) return ""; if (a <= 60) return `Turn a little to your ${s}. `; if (a <= 135) return `Turn a quarter turn to your ${s}. `; return "Turn around. ";
+}
 function hint(force) {
-  const d = G.door, e = PF.est(), lat0 = Math.abs(sideOf(d, e));
-  const dist = lat0 < 8 ? Math.abs(alongOf(d, e)) : Math.hypot(d.x - e.x, d.y - e.y);
-  const rb = S.heading == null ? 0 : norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
-  const ws = walkSign(), nbBefore = ws > 0 ? d.info.nb_minus : d.info.nb_plus, nbAfter = ws > 0 ? d.info.nb_plus : d.info.nb_minus;
-  let t = `${d.name} is ${relDir(rb)}, ${Math.round(dist)} metres`;
-  if (nbBefore.length && nbAfter.length) t += `, between ${nbBefore[0].name} and ${nbAfter[0].name}`;
-  else if (nbAfter.length) t += `, just before ${nbAfter[0].name}`;
-  else if (nbBefore.length) t += `, just after ${nbBefore[0].name}`;
-  if (e.sd > 12) t += ". Position uncertain";
-  if (G.fromGpsOnly && !G.warnedGps) { G.warnedGps = true; t += ". I started from GPS only, which can be 10 metres out. Tap 'I'm at a street corner' when you pass one"; }
-  if (d.status === "frontage only" && d.method !== "survey") t += ". Door position along the shopfront is uncertain";
-  say(t + "."); G.lastHint = Date.now();
+  const d = G.door, e = PF.est(), dist = Math.hypot(d.x - e.x, d.y - e.y);
+  say(`${d.name}, ${Math.round(dist)} metres.`); G.lastHint = Date.now(); rec("hint", [Date.now(), +dist.toFixed(1), S.heading == null ? null : Math.round(S.heading)]);
+}
+// Turn coaching: uses the phone's facing direction live while the walker turns on the spot
+function turnCoach(rb, now) {
+  const T = G.turning; if (!T) return;
+  const a = Math.abs(rb);
+  if (now - T.t > 20000) { G.turning = null; return; }
+  if (a < 15) { if (!T.good) T.good = now; if (now - T.good > 500) { G.turning = null; say("Stop. That's the way. Walk forward.", false); logEv("turn_ok", Math.round(rb)); } return; }
+  T.good = 0;
+  if (a < T.best) T.best = a;
+  if (!T.warned && a > T.best + 35 && now - T.t > 1200) { T.warned = true; T.t = now; say(`Other way. Turn to your ${rb < 0 ? "left" : "right"}.`, false); logEv("turn_wrong", Math.round(rb)); }
 }
 function tickLoop() {
   if (!G.active || !PF.ready()) return;
   const d = G.door, e = PF.est(), now = Date.now();
   const a = alongOf(d, e), lat = Math.abs(sideOf(d, e));
   // on the pavement in front of the frontage, "distance" = how far along the shopfront the door still is
-  const dist = lat < 8 ? Math.abs(a) : Math.hypot(d.x - e.x, d.y - e.y);
-  const rb = S.heading == null ? 0 : norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
+  const R = route(d, e), dist = R.dist;
+  const rb = S.heading == null ? 0 : norm180(R.brg - S.heading);   // ticks' pitch: highest when facing the way to walk
   $("gDist").textContent = `${Math.round(dist)} m`;
-  $("gDir").textContent = `${relDir(rb)} · position ±${Math.round(e.sd)} m · ${Math.round(PF.stepsSinceReset)} steps since last reset${S.headSrc && S.headSrc !== "compass" ? " · direction from " + S.headSrc : ""}`;
+  $("gDir").textContent = `${S.heading == null ? "direction unknown" : "facing " + Math.round(Math.abs(rb)) + "° off the way to walk"} · position ±${Math.round(e.sd)} m · ${Math.round(PF.stepsSinceReset)} steps since last reset${S.headSrc && S.headSrc !== "compass" ? " · direction from " + S.headSrc : ""}`;
   if (now - (G.lastEstRec || 0) > 1000) { G.lastEstRec = now; rec("est", [now, +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]); }
   // ticks: faster when closer; pitch rises as you face the door
   if (ticksOn && now >= nextTick && !G.arrived) {
@@ -655,34 +762,22 @@ function tickLoop() {
     nextTick = now + Math.max(130, Math.min(1500, 90 + dist * 45));
   }
   // spoken hints: on distance bands and every 15 s
-  const band = dist > 50 ? 50 : dist > 30 ? 30 : dist > 20 ? 20 : dist > 10 ? 10 : dist > 5 ? 5 : 0;
-  if (band !== G.lastBand && band > 0) { G.lastBand = band; if (now - G.lastHint > 3000) hint(); }
-  else if (now - G.lastHint > 15000 && dist > 4) hint();
-  // neighbours passed / gone-too-far warning
-  const ws = walkSign();
-  if (lat < 14) {
-    for (const n of d.info.nb_minus.concat(d.info.nb_plus)) {
-      const k = n.name, rel = ws * (a - n.along), prev = G.passed[k + "_rel"];
-      if (prev != null && prev < 0 && rel >= 0 && !G.passed[k] && Math.abs(a - n.along) < 6) { G.passed[k] = true; say(`You've just passed ${k}.`, false); logEv("passed", k); }
-      G.passed[k + "_rel"] = rel;
-    }
-    const after = ws > 0 ? d.info.nb_plus : d.info.nb_minus;
-    if (!G.warnedBeyond && after.length && dist < 20) { G.warnedBeyond = true; say(`If you reach ${after[0].name}, you've gone too far.`, false); }
-  }
+  const band = dist > 20 ? 99 : dist > 10 ? 20 : dist > 5 ? 10 : 5;
+  if (G.lastBand == null) G.lastBand = band;
+  else if (band < G.lastBand) { G.lastBand = band; hint(); }
   // arrival: within 1.5 m, or walked past the door along its frontage
   const moved = PF.stepsSinceReset > 2 || now - G.t0 > 8000;
   const crossed = G.startAlong != null && Math.sign(a) !== Math.sign(G.startAlong) && Math.abs(G.startAlong) > 1 && lat < 14;
-  if (!G.arrived && moved && lat < 12 && (Math.abs(a) < 0.8 || (crossed && Math.abs(a) < 3))) arrive(Math.abs(a) < 0.8 ? "level_with_door" : "walked_past");
-  else if (!G.arrived && moved && lat >= 12 && Math.hypot(d.x - e.x, d.y - e.y) < 1.5) arrive("within_1_5m");
+  if (!G.arrived && moved && dist < 1.0) arrive("within_1m");
 }
 function arrive(why) {
   G.arrived = true; const d = G.door, e = PF.est();
   const rb = S.heading == null ? 0 : norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
-  chime(); setTimeout(() => say(`Arrived. ${d.name} ${turnToFace(d)}.`), 900);
+  chime(); setTimeout(() => say(`Arrived at ${d.name}. Ask your helper to record the result on the screen.`), 900);
   const [la, lo] = xy2ll(e.x, e.y);
   G.att.meta.arrival = { t: new Date().toISOString(), why, est: { x: +e.x.toFixed(2), y: +e.y.toFixed(2), lat: +la.toFixed(7), lon: +lo.toFixed(7), sd: +e.sd.toFixed(2) },
                          est_to_map_door_m: +Math.hypot(d.x - e.x, d.y - e.y).toFixed(2), est_along_m: +alongOf(d, e).toFixed(2), est_out_m: +sideOf(d, e).toFixed(2),
-                         gps_bias_est: e.gps_bias.map(v => +v.toFixed(1)), compass_correction_deg: CMP.n >= 8 ? +CMP.off.toFixed(1) : 0, heading: S.heading, steps_since_reset: PF.stepsSinceReset,
+                         gps_bias_est: e.gps_bias.map(v => +v.toFixed(1)), compass_correction_deg: 0, compass_street_diff_logged: +CMP.off.toFixed(1), heading: S.heading, steps_since_reset: PF.stepsSinceReset,
                          gps: S.gps ? { lat: S.gps.lat, lon: S.gps.lon, acc: S.gps.acc, age_s: (Date.now() - S.gps.t) / 1000 } : null };
   logEv("arrived", why); showResult();
 }
@@ -694,7 +789,7 @@ $("gAtDoor").onclick = () => { if (!G.active) return; snapshot(G.door, "at_real_
   if (!G.arrived) { G.att.meta.arrival = G.att.meta.arrival || null; G.arrived = true; G.att.meta.reached_by_user = true; showResult(); } };
 $("gArrivedManual").onclick = () => { if (G.active && !G.arrived) arrive("user_said_arrived"); };
 $("gStop").onclick = () => { if (!G.active) return; G.att.meta.result = { outcome: "stopped", t: new Date().toISOString() }; endAttempt(); showChoose(false); say("Stopped."); };
-$("gDebug").onclick = () => { $("gd").classList.remove("open"); drawDebug(); toast2("Tap Guide to go back"); };
+$("gDebug").onclick = () => { $("gd").classList.remove("open"); hideBehind(false); drawDebug(); toast2("Tap Guide to go back"); };
 
 // ---------------------------------------------------------------- result
 const RES = { outcome: null, steps: 0, dir: null, sure: null };
@@ -786,7 +881,7 @@ function speakFacing() {
   let t = `You're facing ${cardOf(S.heading)}`;
   const me = whereAmI(); const s = me && streetNear(me.x, me.y, 25, true);
   if (s) { let dd = Math.abs(norm180(S.heading - s.brg)); dd = Math.min(dd, 180 - dd); t += dd < 30 ? `, along ${s.name}` : dd > 60 ? `, across ${s.name}` : `, at an angle to ${s.name}`; }
-  if (G.active && me) { const d = G.door, rb = norm180(bearing(me.x, me.y, d.x, d.y) - S.heading); t += `. ${d.name} is ${relDir(rb)}, ${Math.round(Math.hypot(d.x - me.x, d.y - me.y))} metres`; }
+  if (G.active && me) { const d = G.door, rb = norm180(bearing(me.x, me.y, d.x, d.y) - S.heading); t += `. ${d.name}, ${clockOf(rb)} o'clock, ${Math.round(Math.hypot(d.x - me.x, d.y - me.y))} metres`; }
   if (me) t += `. My position is good to about ${Math.round(me.sd)} metres`;
   if (S.headAcc > 25) t += ". The compass is unsure: wave the phone in a figure of eight";
   say(t + ".");
@@ -832,14 +927,14 @@ function faceText() {
   if (S.heading == null) return "Compass: waiting";
   let t = `Facing ${cardOf(S.heading)} (${Math.round(S.heading)}°)` + (S.headSrc && S.headSrc !== "compass" ? ` – from ${S.headSrc}` : "");
   if (S.headAcc > 0) t += ` · compass ±${Math.round(S.headAcc)}°`;
-  if (CMP.n >= 8 && Math.abs(CMP.off) >= 2) t += ` · corrected ${CMP.off > 0 ? "−" : "+"}${Math.abs(Math.round(CMP.off))}° from walking along the street`;
+
   const me = whereAmI(); if (me) t += ` · position ±${Math.round(me.sd)} m`;
   return t + (S.headAcc > 25 ? " · wave the phone in a figure-of-eight" : "");
 }
 setInterval(() => {
   if (!$("gd").classList.contains("open")) return;
   if ($("scGuide").classList.contains("on")) {
-    let rb = null; if (G.active && PF.ready() && S.heading != null) { const e = PF.est(); rb = norm180(bearing(e.x, e.y, G.door.x, G.door.y) - S.heading); }
+    let rb = null; if (G.active && PF.ready() && S.heading != null) { const e = PF.est(); rb = norm180(route(G.door, e).brg - S.heading); }
     drawCompass($("gCompass"), rb); drawPin($("gPin")); $("gFaceTxt").textContent = faceText();
   } else if ($("scChoose").classList.contains("on")) { drawCompass($("gCompass2"), null); drawPin($("gPin2")); $("gFaceTxt2").textContent = faceText(); }
 }, 200);
@@ -874,5 +969,5 @@ $("gClearSess").onclick = () => { if (!confirm("Delete all recorded sessions on 
   ALL = []; localStorage.removeItem(STORE); if (DB) DB.transaction("sessions", "readwrite").objectStore("sessions").clear();
   SES = null; if (S.started) newSession(); sessStat(); };
 
-window.WaychainGuide = { strideNow, strideSource, learnStride, idbReady, loadAll, shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
+window.WaychainGuide = { clockOf, findPath, getPath, route, strideNow, strideSource, learnStride, idbReady, loadAll, shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
 })();
