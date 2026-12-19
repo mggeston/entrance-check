@@ -305,6 +305,6 @@ fetch("entrances.geojson", { cache: "no-cache" }).then(r => r.json()).then(fc =>
   if (b.isValid()) map.fitBounds(b, { padding: [20, 20] });
 }).catch(e => { $("progress").textContent = "Could not load entrances.geojson"; console.error(e); });
 </script>
-<script src="guide.js?v=10"></script>
+<script src="guide.js?v=11"></script>
 </body>
 </html>

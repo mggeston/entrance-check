@@ -88,8 +88,6 @@ document.body.insertAdjacentHTML("beforeend", `
   <button class="big" id="gHint">Repeat hint</button>
   <button class="big warn" id="gAtDoor">I'm at the door (face it, then tap)</button>
   <div class="two"><button id="gShopsL">Shops on my left</button><button id="gShopsR">Shops on my right</button></div>
-  <button id="gSide">I'm crossing a side street</button>
-  <button id="gCorner">I'm at a street corner</button>
   <button id="gArrivedManual">I think I've arrived</button>
   <button id="gMute">Ticks on</button>
   <button class="stop" id="gStop">Stop guiding</button>
@@ -319,11 +317,7 @@ function onStep(t) {
   PF.step(S.heading);
   stepHeads.push(S.heading); if (stepHeads.length > 12) stepHeads.shift();
   learnCompass();
-  // corner detection: heading turned > 55° over the last 4 steps
-  if (stepHeads.length >= 5 && S.steps - (PF.lastTurnStep || 0) > 6) {
-    const turn = norm180(stepHeads[stepHeads.length - 1] - stepHeads[stepHeads.length - 5]);
-    if (Math.abs(turn) > 55) { PF.lastTurnStep = S.steps; const e = PF.est(); logEv("turn_detected", { turn: Math.round(turn), est: [+e.x.toFixed(2), +e.y.toFixed(2)], sd: +e.sd.toFixed(2), steps: S.steps }); }
-  }
+  cornerCheck();
 }
 
 // ---------------------------------------------------------------- no-compass mode
@@ -375,10 +369,84 @@ function shopsSide(side) {
 
 // ---------------------------------------------------------------- particle filter
 const N = 300;
+// ---------------------------------------------------------------- automatic corner fix
+// Building corners are fixed, known points. When the compass and steps show you walked straight, turned
+// about a right angle and walked straight again, and the map has a building corner near where the app thinks
+// you are that turns the same way, you must have just gone round that corner: pull the position onto it.
+let CORNERS = null;
+function buildCorners() {
+  CORNERS = [];
+  const open = (x, y) => !inBuilding(x, y);
+  for (const ring of GD.buildings) {
+    const n = ring.length - (ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      const V = ring[i], A = ring[(i - 1 + n) % n], B = ring[(i + 1) % n];
+      const l1 = Math.hypot(A[0] - V[0], A[1] - V[1]), l2 = Math.hypot(B[0] - V[0], B[1] - V[1]);
+      if (l1 < 3 || l2 < 3) continue;                                  // ignore little notches
+      const u1 = [(A[0] - V[0]) / l1, (A[1] - V[1]) / l1], u2 = [(B[0] - V[0]) / l2, (B[1] - V[1]) / l2];
+      const ang = deg(Math.acos(Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]))));
+      if (ang < 60 || ang > 120) continue;                             // roughly square corners only
+      let bx = -(u1[0] + u2[0]), by = -(u1[1] + u2[1]); const bl = Math.hypot(bx, by) || 1; bx /= bl; by /= bl;
+      const P = [V[0] + bx * 1.5, V[1] + by * 1.5];                    // where you stand going round it
+      if (!open(P[0], P[1]) || !open(V[0] + bx * 0.5, V[1] + by * 0.5)) continue;   // inside corner / joined to next building
+      // both walls of the corner must face open ground (a street corner, not a wall shared with the next shop)
+      const q1 = [V[0] + u1[0] * 2.5 + bx * 1.2, V[1] + u1[1] * 2.5 + by * 1.2], q2 = [V[0] + u2[0] * 2.5 + bx * 1.2, V[1] + u2[1] * 2.5 + by * 1.2];
+      const f1 = [V[0] + u1[0] * 2.5 - u2[0] * 1.2, V[1] + u1[1] * 2.5 - u2[1] * 1.2], f2 = [V[0] + u2[0] * 2.5 - u1[0] * 1.2, V[1] + u2[1] * 2.5 - u1[1] * 1.2];
+      if (!open(f1[0], f1[1]) || !open(f2[0], f2[1]) || !open(q1[0], q1[1]) || !open(q2[0], q2[1])) continue;
+      // walking round it you go either "towards V along wall 1, then away along wall 2" or the reverse
+      CORNERS.push({ x: P[0], y: P[1], vx: V[0], vy: V[1], inA: bearing(0, 0, -u1[0], -u1[1]), outA: bearing(0, 0, u2[0], u2[1]), inB: bearing(0, 0, -u2[0], -u2[1]), outB: bearing(0, 0, u1[0], u1[1]) });
+    }
+  }
+}
+const stepLog = [], CORNER_LOG = [];   // per step: heading used, and where the app thought you were
+function circMean(a) { let s = 0, c2 = 0; for (const v of a) { s += Math.sin(rad(v)); c2 += Math.cos(rad(v)); } return (deg(Math.atan2(s, c2)) + 360) % 360; }
+function cornerCheck() {
+  if (!PF.ready()) return;
+  const e = PF.est(); stepLog.push({ h: S.heading, x: e.x, y: e.y, n: S.steps }); if (stepLog.length > 16) stepLog.shift();
+  if (stepLog.length < 9 || S.steps - (PF.lastTurnStep || -99) < 8) return;
+  const L = stepLog.length, before = stepLog.slice(L - 9, L - 5).map(s => s.h), after = stepLog.slice(L - 3).map(s => s.h);
+  const spread = a => { const m = circMean(a); return Math.max(...a.map(v => Math.abs(norm180(v - m)))); };
+  if (spread(before) > 25 || spread(after) > 25) return;                     // must be straight walking before and after
+  const hb = circMean(before), ha = circMean(after), turn = norm180(ha - hb);
+  if (Math.abs(turn) < 50 || Math.abs(turn) > 130) return;                   // a corner, not a wobble or a U-turn
+  PF.lastTurnStep = S.steps;
+  if (!CORNERS) buildCorners();
+  const fitLine = pts => { const mx = pts.reduce((s, p) => s + p.x, 0) / pts.length, my = pts.reduce((s, p) => s + p.y, 0) / pts.length; return { mx, my }; };
+  const b0 = fitLine(stepLog.slice(L - 9, L - 5)), a0 = fitLine(stepLog.slice(L - 3));
+  // lines: through b0 with direction hb, through a0 with direction ha; solve b0 + s*db = a0 + t*da
+  const db = [Math.sin(rad(hb)), Math.cos(rad(hb))], da = [Math.sin(rad(ha)), Math.cos(rad(ha))], den = db[0] * da[1] - db[1] * da[0];
+  let at;
+  if (Math.abs(den) < 0.3) at = stepLog[L - 4];
+  else { const rx = a0.mx - b0.mx, ry = a0.my - b0.my, s = (rx * da[1] - ry * da[0]) / den; at = { x: b0.mx + s * db[0], y: b0.my + s * db[1] }; }
+  const R = Math.max(6, Math.min(12, 2.5 * e.sd));
+  const near = [];
+  for (const k of CORNERS) {
+    const d = Math.hypot(k.x - at.x, k.y - at.y); if (d > R) continue;
+    const okA = Math.abs(norm180(hb - k.inA)) < 35 && Math.abs(norm180(ha - k.outA)) < 35, okB = Math.abs(norm180(hb - k.inB)) < 35 && Math.abs(norm180(ha - k.outB)) < 35;
+    if (okA || okB) near.push({ k, d });
+  }
+  near.sort((a, b) => a.d - b.d);
+  const info = { turn: Math.round(turn), est: [+at.x.toFixed(2), +at.y.toFixed(2)], sd: +e.sd.toFixed(2), candidates: near.length };
+  if (!near.length) { logEv("turn_no_corner", info); CORNER_LOG.push(Object.assign({ result: "no corner" }, info)); return; }
+  const best = near[0];
+  if (near.length > 1 && Math.hypot(near[1].k.x - best.k.x, near[1].k.y - best.k.y) > 3 && near[1].d < best.d + 3) { logEv("turn_ambiguous_corner", info); CORNER_LOG.push(Object.assign({ result: "ambiguous" }, info)); return; }
+  // where you should be now = the corner + how far you've walked since turning
+  const tx = best.k.x + (e.x - at.x), ty = best.k.y + (e.y - at.y), sd = 1.8;
+  let tot = 0; const g = PF.P.map(p => { const v = p.w * Math.exp(-0.5 * ((p.x - tx) ** 2 + (p.y - ty) ** 2) / (sd * sd)); tot += v; return v; });
+  if (tot > 1e-6) PF.P.forEach((p, i) => p.w = g[i] + 1e-12);
+  else { const dx = tx - e.x, dy = ty - e.y; PF.P.forEach(p => { p.x += dx + gauss() * 0.8; p.y += dy + gauss() * 0.8; }); }   // estimate was too far off: move it
+  PF.norm(); PF.resample && PF.resample();
+  const e2 = PF.est(); PF.lastReset = { t: Date.now(), why: "corner" }; PF.stepsSinceReset = 0; PF.U = [0, 0]; PF.Dused = [0, 0];
+  CORNER_LOG.push(Object.assign({ result: "fixed", corner_pt: [+best.k.x.toFixed(1), +best.k.y.toFixed(1)] }, info));
+  logEv("corner_fix", Object.assign(info, { corner: [+best.k.vx.toFixed(2), +best.k.vy.toFixed(2)], moved_m: +Math.hypot(e2.x - e.x, e2.y - e.y).toFixed(2), how: tot > 1e-6 ? "reweight" : "shift" }));
+  stepLog.length = 0;
+}
+
 const PF = {
   P: null, stepsSinceReset: 0, lastReset: null, lastGpsUse: 0,
   init(x, y, sd, why, biasSd = 0) {
     // biasSd > 0 when we start from a known place (a door): then the GPS offset can be learnt from the walk
+    stepLog.length = 0; this.lastTurnStep = -99;
     this.P = [];
     for (let i = 0; i < N; i++) {
       let px, py, k = 0;
@@ -784,8 +852,7 @@ function arrive(why) {
 $("gHint").onclick = () => G.active && hint(true);
 $("gMute").onclick = () => { ticksOn = !ticksOn; $("gMute").textContent = ticksOn ? "Ticks on" : "Ticks off"; };
 function markTap(kind) { const e = PF.ready() ? PF.est() : null; logEv(kind, { est: e && [+e.x.toFixed(2), +e.y.toFixed(2)], sd: e && +e.sd.toFixed(2), heading: S.heading == null ? null : Math.round(S.heading), steps: S.steps, gps: S.gps ? { lat: S.gps.lat, lon: S.gps.lon, acc: S.gps.acc } : null }); beep(990, 0.12); }
-$("gSide").onclick = () => { markTap("tap_side_street"); say("Side street noted.", false); };
-$("gCorner").onclick = () => { markTap("tap_corner"); say("Corner noted.", false); };
+
 $("gAtDoor").onclick = () => { if (!G.active) return; snapshot(G.door, "at_real_door_during_guidance"); logEv("at_door_tap", G.door.name); beep(1200, 0.15); say("Saved: you are at the door.");
   if (!G.arrived) { G.att.meta.arrival = G.att.meta.arrival || null; G.arrived = true; G.att.meta.reached_by_user = true; showResult(); } };
 $("gArrivedManual").onclick = () => { if (G.active && !G.arrived) arrive("user_said_arrived"); };
@@ -970,5 +1037,5 @@ $("gClearSess").onclick = () => { if (!confirm("Delete all recorded sessions on 
   ALL = []; localStorage.removeItem(STORE); if (DB) DB.transaction("sessions", "readwrite").objectStore("sessions").clear();
   SES = null; if (S.started) newSession(); sessStat(); };
 
-window.WaychainGuide = { clockOf, findPath, getPath, route, strideNow, strideSource, learnStride, idbReady, loadAll, shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
+window.WaychainGuide = { CORNER_LOG, buildCorners, cornerCheck, get CORNERS() { return CORNERS; }, clockOf, findPath, getPath, route, strideNow, strideSource, learnStride, idbReady, loadAll, shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
 })();
