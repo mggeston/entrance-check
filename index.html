@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#ffffff">
+<title>Entrance check</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+  :root { --ink:#1b1f24; --muted:#5b6470; --line:#d9dde3; --bg:#fff; --high:#1a7f37; --med:#b06d00; --low:#c4302b; --accent:#0a5bd3; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; height:100%; font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  #map { position:absolute; inset:0; }
+  .bar { position:absolute; z-index:1000; left:calc(8px + env(safe-area-inset-left)); right:calc(8px + env(safe-area-inset-right)); top:calc(8px + env(safe-area-inset-top));
+         display:flex; gap:6px; align-items:center; }
+  .chip { background:#fff; border:1px solid var(--line); border-radius:12px; padding:8px 10px; box-shadow:0 1px 4px rgba(0,0,0,.12); font-size:14px; }
+  .grow { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:12px; padding:8px 12px; min-height:40px; cursor:pointer; box-shadow:0 1px 4px rgba(0,0,0,.12); }
+  button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .fabs { position:absolute; z-index:1000; right:calc(8px + env(safe-area-inset-right)); display:flex; flex-direction:column; gap:6px; top:calc(62px + env(safe-area-inset-top)); }
+  .fabs button { min-width:44px; min-height:44px; padding:6px 10px; font-size:14px; }
+  #sheet { position:absolute; z-index:1001; left:0; right:0; bottom:0; background:#fff; border-top-left-radius:16px; border-top-right-radius:16px;
+           box-shadow:0 -2px 12px rgba(0,0,0,.18); padding:14px 16px calc(14px + env(safe-area-inset-bottom)); transform:translateY(110%); transition:transform .18s ease; max-height:60%; overflow:auto; }
+  #sheet.open { transform:none; }
+  #sheet h2 { margin:0 28px 4px 0; font-size:19px; }
+  .meta { color:var(--muted); font-size:14px; margin-bottom:10px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; color:#fff; font-size:13px; font-weight:600; }
+  .row { display:flex; gap:8px; }
+  .row button { flex:1; min-height:52px; font-weight:600; font-size:16px; }
+  .ok { background:var(--high); color:#fff; border-color:var(--high); }
+  .bad { background:var(--low); color:#fff; border-color:var(--low); }
+  .meh { background:#eef0f3; }
+  .close { position:absolute; right:10px; top:8px; border:none; box-shadow:none; font-size:22px; min-height:auto; padding:4px 10px; }
+  .answered { margin:8px 0 10px; padding:8px 10px; border-radius:10px; background:#f3f5f8; font-size:14px; }
+  textarea { width:100%; font:inherit; font-size:15px; border:1px solid var(--line); border-radius:10px; padding:8px; margin-top:10px; min-height:40px; }
+  #banner { position:absolute; z-index:1002; left:8px; right:8px; top:calc(8px + env(safe-area-inset-top)); background:var(--ink); color:#fff; border-radius:12px; padding:10px 12px; display:none; box-shadow:0 2px 8px rgba(0,0,0,.25); }
+  #banner .row { margin-top:8px; }
+  #banner button { min-height:44px; font-size:15px; box-shadow:none; }
+  .toast { position:absolute; z-index:1003; left:50%; transform:translateX(-50%); bottom:calc(20px + env(safe-area-inset-bottom)); background:var(--ink); color:#fff; padding:8px 14px; border-radius:10px; font-size:14px; display:none; }
+  #exportDlg { position:absolute; inset:0; z-index:1004; background:rgba(0,0,0,.35); display:none; align-items:flex-end; }
+  #exportDlg .card { background:#fff; width:100%; border-top-left-radius:16px; border-top-right-radius:16px; padding:16px 16px calc(16px + env(safe-area-inset-bottom)); }
+  #exportDlg .card button { width:100%; margin-top:8px; min-height:48px; }
+  .stats { font-size:14px; color:var(--muted); margin:4px 0 8px; }
+  .leaflet-control-attribution { font-size:10px; }
+  .dia { width:16px; height:16px; transform:rotate(45deg); border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.4); }
+</style>
+</head>
+<body>
+<div id="map" aria-label="Map of estimated shop entrances"></div>
+
+<div class="bar" id="topbar">
+  <div class="chip grow" id="progress">Loading…</div>
+  <button id="btnNext" title="Nearest unanswered entrance">Next</button>
+  <button id="btnExport">Export</button>
+</div>
+<div class="fabs">
+  <button id="btnLocate" title="Centre on my location" aria-label="Centre on my location">◎</button>
+  <button id="btnLayer" title="Switch map / satellite">Sat</button>
+  <button id="btnHide" title="Hide answered">Hide ✓</button>
+</div>
+
+<div id="banner" role="status">
+  <div id="bannerText"><b>Tap the real door on the map.</b> Zoom right in. Satellite view can help.</div>
+  <div class="row">
+    <button id="btnUseGps">I'm at the door (GPS)</button>
+    <button id="btnSaveDoor" disabled>Save door</button>
+    <button id="btnCancelDoor">Cancel</button>
+  </div>
+</div>
+
+<div id="sheet" role="dialog" aria-modal="false" aria-labelledby="shName">
+  <button class="close" id="btnClose" aria-label="Close">×</button>
+  <h2 id="shName"></h2>
+  <div class="meta" id="shMeta"></div>
+  <div id="shAnswer"></div>
+  <div class="row">
+    <button class="ok" id="btnCorrect">Correct</button>
+    <button class="bad" id="btnWrong">Wrong</button>
+    <button class="meh" id="btnCant">Can't tell</button>
+  </div>
+  <textarea id="shNote" placeholder="Note (optional): e.g. door is round the corner, step at entrance…"></textarea>
+</div>
+
+<div id="exportDlg">
+  <div class="card">
+    <h2 style="margin:0 0 4px">Export answers</h2>
+    <div class="stats" id="exportStats"></div>
+    <button id="btnShare" class="ok">Share / Save to Files</button>
+    <button id="btnDownload">Download JSON</button>
+    <button id="btnCopy">Copy JSON to clipboard</button>
+    <button id="btnClear" class="bad" style="margin-top:18px">Delete all answers on this phone…</button>
+    <button id="btnExportClose">Close</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+"use strict";
+const STORE = "entrance-survey-v1";
+const COLORS = { high: "#1a7f37", medium: "#b06d00", low: "#c4302b" };
+const $ = id => document.getElementById(id);
+
+let data = null, features = [], markers = {}, answers = load(), selected = null;
+let me = null, meMarker = null, meCircle = null, followMe = false, hideAnswered = false;
+let pickMode = false, pickMarker = null, pickPoint = null, pinLine = null;
+
+function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
+function save() { localStorage.setItem(STORE, JSON.stringify(answers)); }
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 2200); }
+function dist(a, b) { // metres, lat/lon objects
+  const R = 6371000, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lng - a.lng) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// ---------- map ----------
+const map = L.map("map", { zoomControl: false, maxZoom: 22 }).setView([51.7535, -0.325], 15);
+const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxNativeZoom: 19, maxZoom: 22, attribution: "© OpenStreetMap contributors" }).addTo(map);
+const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 19, maxZoom: 22, attribution: "Imagery © Esri, Maxar, Earthstar Geographics" });
+let satOn = false;
+$("btnLayer").onclick = () => { satOn = !satOn; if (satOn) { map.removeLayer(osm); sat.addTo(map); } else { map.removeLayer(sat); osm.addTo(map); } $("btnLayer").textContent = satOn ? "Map" : "Sat"; };
+
+function markerFor(f) {
+  const p = f.properties, a = answers[p.id], ll = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
+  const col = COLORS[p.confidence_level] || "#555";
+  const done = !!a;
+  if (p.method && p.method.startsWith("mapillary")) {
+    return L.marker(ll, { icon: L.divIcon({ className: "", iconSize: [16, 16], html: `<div class="dia" style="background:${done ? "#9aa3ad" : col}"></div>` }), title: p.name });
+  }
+  return L.circleMarker(ll, { radius: done ? 6 : 9, color: "#fff", weight: 2, fillColor: done ? "#9aa3ad" : col, fillOpacity: 1 });
+}
+function drawMarker(f) {
+  const id = f.properties.id;
+  if (markers[id]) map.removeLayer(markers[id]);
+  if (hideAnswered && answers[id]) { delete markers[id]; return; }
+  const m = markerFor(f).addTo(map);
+  m.on("click", e => { L.DomEvent.stopPropagation(e); if (!pickMode) openSheet(f); });
+  markers[id] = m;
+}
+function drawAll() { features.forEach(drawMarker); updateProgress(); }
+
+function updateProgress() {
+  const n = features.length, done = features.filter(f => answers[f.properties.id]).length;
+  const c = Object.values(answers).filter(a => a.verdict === "correct").length;
+  const w = Object.values(answers).filter(a => a.verdict === "wrong").length;
+  $("progress").textContent = `${done}/${n} checked · ✓${c} ✗${w}` + (me ? ` · GPS ±${Math.round(me.acc)} m` : "");
+}
+
+// ---------- sheet ----------
+function openSheet(f) {
+  selected = f;
+  const p = f.properties, a = answers[p.id];
+  const ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]);
+  $("shName").textContent = p.name || "(unnamed)";
+  const d = me ? ` · ${Math.round(dist(me.ll, ll))} m away` : "";
+  const method = p.method === "geometric_facing_edge" ? "Building edge" : "Mapillary photos";
+  $("shMeta").innerHTML = `<span class="pill" style="background:${COLORS[p.confidence_level]}">${esc(p.confidence_level)} ${Number(p.confidence).toFixed(2)}</span> `
+    + `${esc(method)}${d}<br>${esc([p.housenumber, p.street].filter(Boolean).join(" "))} · ${esc((p.category || "").replace(/^\w+=/, ""))}`
+    + (p.shops_in_building > 1 ? ` · ${p.shops_in_building} businesses in building` : "")
+    + (p.flags ? `<br><small>${esc(p.flags.replace(/_/g, " ").replace(/,/g, " · "))}</small>` : "");
+  $("shAnswer").innerHTML = a ? `<div class="answered">Your answer: <b>${a.verdict === "cant_tell" ? "Can't tell" : a.verdict[0].toUpperCase() + a.verdict.slice(1)}</b>`
+    + (a.verdict === "wrong" && a.door_lat ? ` · real door ${a.error_m} m away (${a.door_source === "gps" ? "GPS" : "map tap"})` : "") + `. Tap a button to change it.</div>` : "";
+  $("shNote").value = a?.note || "";
+  $("sheet").classList.add("open");
+  if (pinLine) map.removeLayer(pinLine);
+  if (p.pin_lat) pinLine = L.polyline([[p.pin_lat, p.pin_lon], ll], { color: "#333", weight: 2, dashArray: "4 4" }).addTo(map);
+  if (a?.door_lat) { showPick(L.latLng(a.door_lat, a.door_lon)); }
+  else clearPick();
+  if (map.getZoom() < 18) map.setView(ll, 19); else map.panTo(ll);
+}
+function closeSheet() { $("sheet").classList.remove("open"); selected = null; if (pinLine) { map.removeLayer(pinLine); pinLine = null; } clearPick(); }
+$("btnClose").onclick = closeSheet;
+
+function record(verdict, extra = {}) {
+  const f = selected, p = f.properties;
+  answers[p.id] = Object.assign({
+    id: p.id, osm_id: p.osm_id, name: p.name, method: p.method, confidence: p.confidence, confidence_level: p.confidence_level,
+    size_class: p.size_class, footprint_per_shop_m2: p.footprint_per_shop_m2, shops_in_building: p.shops_in_building,
+    est_lat: f.geometry.coordinates[1], est_lon: f.geometry.coordinates[0],
+    verdict, door_lat: null, door_lon: null, door_source: null, error_m: verdict === "correct" ? 0 : null,
+    user_lat: me ? +me.ll.lat.toFixed(7) : null, user_lon: me ? +me.ll.lng.toFixed(7) : null, user_accuracy_m: me ? Math.round(me.acc) : null,
+    note: $("shNote").value.trim(), answered_at: new Date().toISOString()
+  }, extra);
+  save(); drawMarker(f); updateProgress();
+}
+$("btnCorrect").onclick = () => { record("correct"); toast("Saved: correct"); closeSheet(); };
+$("btnCant").onclick = () => { record("cant_tell"); toast("Saved: can't tell"); closeSheet(); };
+$("shNote").onchange = () => { const a = selected && answers[selected.properties.id]; if (a) { a.note = $("shNote").value.trim(); save(); } };
+$("btnWrong").onclick = () => {
+  pickMode = true; $("sheet").classList.remove("open"); $("banner").style.display = "block"; $("topbar").style.visibility = "hidden";
+  $("btnSaveDoor").disabled = !pickPoint;
+};
+
+// ---------- pick the real door ----------
+function showPick(ll) {
+  pickPoint = ll;
+  if (!pickMarker) {
+    pickMarker = L.marker(ll, { draggable: true, icon: L.divIcon({ className: "", iconSize: [26, 26], iconAnchor: [13, 13],
+      html: '<div style="width:26px;height:26px;border-radius:50%;border:3px solid #0a5bd3;background:rgba(10,91,211,.25)"></div>' }) }).addTo(map);
+    pickMarker.on("dragend", () => { pickPoint = pickMarker.getLatLng(); pickSource = "map_tap"; });
+  } else pickMarker.setLatLng(ll);
+}
+function clearPick() { if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; } pickPoint = null; }
+let pickSource = "map_tap";
+map.on("click", e => { if (!pickMode) return; showPick(e.latlng); pickSource = "map_tap"; $("btnSaveDoor").disabled = false; });
+$("btnUseGps").onclick = () => {
+  if (!me) { toast("No GPS fix yet"); return; }
+  if (me.acc > 15) toast(`GPS is only ±${Math.round(me.acc)} m – a map tap may be better`);
+  showPick(me.ll); pickSource = "gps"; $("btnSaveDoor").disabled = false; map.panTo(me.ll);
+};
+function endPick() { pickMode = false; $("banner").style.display = "none"; $("topbar").style.visibility = "visible"; }
+$("btnCancelDoor").onclick = () => { endPick(); if (selected) openSheet(selected); };
+$("btnSaveDoor").onclick = () => {
+  if (!pickPoint || !selected) return;
+  const est = L.latLng(selected.geometry.coordinates[1], selected.geometry.coordinates[0]);
+  record("wrong", { door_lat: +pickPoint.lat.toFixed(7), door_lon: +pickPoint.lng.toFixed(7), door_source: pickSource,
+    error_m: +dist(est, pickPoint).toFixed(1), door_gps_accuracy_m: pickSource === "gps" ? Math.round(me.acc) : null });
+  toast(`Saved: wrong, door ${answers[selected.properties.id].error_m} m away`);
+  endPick(); closeSheet();
+};
+
+// ---------- live location ----------
+function onPos(pos) {
+  const ll = L.latLng(pos.coords.latitude, pos.coords.longitude), acc = pos.coords.accuracy;
+  me = { ll, acc };
+  if (!meMarker) {
+    meCircle = L.circle(ll, { radius: acc, color: "#0a5bd3", weight: 1, fillOpacity: .08, interactive: false }).addTo(map);
+    meMarker = L.circleMarker(ll, { radius: 7, color: "#fff", weight: 3, fillColor: "#0a5bd3", fillOpacity: 1, interactive: false }).addTo(map);
+  } else { meMarker.setLatLng(ll); meCircle.setLatLng(ll).setRadius(acc); }
+  if (followMe && !pickMode) map.panTo(ll);
+  updateProgress();
+}
+function onPosErr(err) { toast(err.code === 1 ? "Location permission denied – enable it in Settings › Safari › Location" : "Location unavailable"); }
+if ("geolocation" in navigator) navigator.geolocation.watchPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+$("btnLocate").onclick = () => {
+  followMe = !followMe; $("btnLocate").classList.toggle("on", followMe);
+  if (me && followMe) map.setView(me.ll, Math.max(map.getZoom(), 18)); else if (!me) toast("Waiting for GPS…");
+};
+map.on("dragstart", () => { if (followMe) { followMe = false; $("btnLocate").classList.remove("on"); } });
+
+$("btnNext").onclick = () => {
+  const from = me ? me.ll : map.getCenter();
+  const todo = features.filter(f => !answers[f.properties.id]);
+  if (!todo.length) { toast("All done!"); return; }
+  todo.sort((a, b) => dist(from, L.latLng(a.geometry.coordinates[1], a.geometry.coordinates[0])) - dist(from, L.latLng(b.geometry.coordinates[1], b.geometry.coordinates[0])));
+  openSheet(todo[0]);
+};
+$("btnHide").onclick = () => { hideAnswered = !hideAnswered; $("btnHide").classList.toggle("on", hideAnswered); drawAll(); };
+
+// ---------- export ----------
+function exportPayload() {
+  return { app: "entrance-check", version: 1, exported_at: new Date().toISOString(), dataset_generated: data?.generated ?? null,
+    total_estimates: features.length, answers: Object.values(answers) };
+}
+function exportText() { return JSON.stringify(exportPayload(), null, 1); }
+function exportName() { return `entrance-answers-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`; }
+$("btnExport").onclick = () => {
+  const v = Object.values(answers);
+  $("exportStats").textContent = `${v.length} answers: ${v.filter(a => a.verdict === "correct").length} correct, ${v.filter(a => a.verdict === "wrong").length} wrong, ${v.filter(a => a.verdict === "cant_tell").length} can't tell. Saved on this phone only until you export.`;
+  $("exportDlg").style.display = "flex";
+};
+$("btnExportClose").onclick = () => $("exportDlg").style.display = "none";
+$("btnShare").onclick = async () => {
+  const file = new File([exportText()], exportName(), { type: "application/json" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: "Entrance answers" }); } catch (e) { if (e.name !== "AbortError") toast("Share failed – try Download"); }
+  } else $("btnDownload").onclick();
+};
+$("btnDownload").onclick = () => {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([exportText()], { type: "application/json" }));
+  a.download = exportName(); document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+};
+$("btnCopy").onclick = async () => { try { await navigator.clipboard.writeText(exportText()); toast("Copied"); } catch { toast("Copy failed"); } };
+$("btnClear").onclick = () => {
+  if (!confirm("Delete all answers stored on this phone? Export first – this cannot be undone.")) return;
+  answers = {}; save(); drawAll(); $("exportDlg").style.display = "none"; toast("Answers deleted");
+};
+
+// ---------- load data ----------
+fetch("entrances.geojson", { cache: "no-cache" }).then(r => r.json()).then(fc => {
+  data = fc; features = fc.features;
+  drawAll();
+  const b = L.latLngBounds(features.map(f => [f.geometry.coordinates[1], f.geometry.coordinates[0]]));
+  if (b.isValid()) map.fitBounds(b, { padding: [20, 20] });
+}).catch(e => { $("progress").textContent = "Could not load entrances.geojson"; console.error(e); });
+</script>
+</body>
+</html>
