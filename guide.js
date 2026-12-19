@@ -1,0 +1,572 @@
+/* Waychain guidance test mode.
+   Tracks the walker by fusing GPS, step detection (accelerometer), compass/gyro heading and the map
+   (a "particle filter": hundreds of guesses of where you are, moved with every step, kept out of buildings,
+   nudged by GPS and snapped at corners), then guides to a chosen door with ticks, pitch and speech.
+   Everything recorded stays on this phone (localStorage) until you export it. Nothing is sent anywhere. */
+"use strict";
+(() => {
+const $ = id => document.getElementById(id);
+const STORE = "waychain-sessions-v1", PREFS = "waychain-prefs-v1";
+const prefs = Object.assign({ stride: 0.70, stride_calibrated: false, detector_ratio: null }, JSON.parse(localStorage.getItem(PREFS) || "{}"));
+const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify(prefs));
+
+// ---------------------------------------------------------------- UI
+document.head.insertAdjacentHTML("beforeend", `<style>
+#gd { position:fixed; inset:0; z-index:2000; background:#111; color:#fff; display:none; overflow:auto;
+      padding:calc(14px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom)); font-size:18px; }
+#gd.open { display:block; }
+#gd h1 { font-size:24px; margin:4px 0 10px; } #gd h2 { font-size:20px; margin:14px 0 6px; }
+#gd p, #gd li { line-height:1.4; } #gd small { color:#bbb; }
+#gd button { display:block; width:100%; min-height:62px; margin:8px 0; font-size:20px; font-weight:600; border-radius:14px;
+             border:2px solid #444; background:#222; color:#fff; box-shadow:none; }
+#gd button.big { min-height:84px; font-size:22px; } #gd button.go { background:#1a7f37; border-color:#1a7f37; }
+#gd button.warn { background:#b06d00; border-color:#b06d00; } #gd button.stop { background:#c4302b; border-color:#c4302b; }
+#gd button.sel { outline:4px solid #4da3ff; }
+#gd .two { display:flex; gap:8px; } #gd .two button { flex:1; }
+#gd input { font-size:22px; width:100%; padding:10px; border-radius:10px; border:2px solid #444; background:#000; color:#fff; }
+#gd .stat { background:#1d1d1d; border-radius:12px; padding:10px 12px; margin:6px 0; font-size:16px; }
+#gd .huge { font-size:34px; font-weight:700; margin:8px 0; }
+#gd .sc { display:none; } #gd .sc.on { display:block; }
+</style>`);
+document.body.insertAdjacentHTML("beforeend", `
+<div id="gd" role="application" aria-label="Waychain guidance test">
+ <div class="sc" id="scSetup">
+  <h1>Guidance test: setup</h1>
+  <ol>
+   <li><b>Turn off silent mode</b> (switch on the side not showing orange, or Control Centre on newer iPhones) and turn the volume up.</li>
+   <li><b>Keep this page open</b> and in front. If you switch app or lock the phone, tracking stops.</li>
+   <li>Hold the phone <b>upright in front of you, top pointing where you walk</b>.</li>
+  </ol>
+  <button class="big go" id="gStart">Start sensors and sound</button>
+  <div class="stat" id="gStatus">Sensors not started.</div>
+  <button id="gStrideBtn">Calibrate my stride</button>
+  <button id="gToChoose" disabled>Choose a door</button>
+  <button id="gSessions">My recorded sessions</button>
+  <button id="gClose">Back to the survey map</button>
+ </div>
+ <div class="sc" id="scStride">
+  <h1>Stride calibration</h1>
+  <p>Find a straight stretch whose length you know (for example measure 20 m with a tape, or use a known length).
+     Type the length, tap Start, walk it normally while counting your steps, then tap Stop at the end.</p>
+  <label>Length in metres <input id="gStrDist" type="number" inputmode="decimal" value="20"></label>
+  <button class="big go" id="gStrGo">Start</button>
+  <div class="huge" id="gStrLive">0 steps detected</div>
+  <label>Steps you counted <input id="gStrCount" type="number" inputmode="numeric" placeholder="your count"></label>
+  <button id="gStrSave">Save stride</button>
+  <button id="gStrBack">Back</button>
+ </div>
+ <div class="sc" id="scChoose">
+  <h1>Doors nearby</h1>
+  <div class="stat" id="gWhere"></div>
+  <div id="gDoorList"></div>
+  <button id="gMore">More doors</button>
+  <button id="gRepeatList">Say the list again</button>
+  <button class="warn" id="gAtDoorNow">I'm standing at a shop door now</button>
+  <button id="gChooseBack">Back</button>
+ </div>
+ <div class="sc" id="scAtDoorPick">
+  <h1>Which door are you at?</h1>
+  <p><small>This saves what the phone senses here, and starts tracking from this door.</small></p>
+  <div id="gAtDoorList"></div>
+  <button id="gAtDoorBack">Back</button>
+ </div>
+ <div class="sc" id="scGuide">
+  <div class="huge" id="gTarget"></div>
+  <div class="huge" id="gDist"></div>
+  <div class="stat" id="gDir"></div>
+  <button class="big" id="gHint">Repeat hint</button>
+  <button class="big warn" id="gAtDoor">I'm at the door</button>
+  <button id="gSide">I'm crossing a side street</button>
+  <button id="gCorner">I'm at a street corner</button>
+  <button id="gArrivedManual">I think I've arrived</button>
+  <button id="gMute">Ticks on</button>
+  <button class="stop" id="gStop">Stop guiding</button>
+  <button id="gDebug">Show tracking on map</button>
+ </div>
+ <div class="sc" id="scResult">
+  <h1>Where are you really?</h1>
+  <p id="gResFor"></p>
+  <h2>1. Result</h2>
+  <div id="gOutcome"></div>
+  <h2>2. Steps from the real door</h2>
+  <div class="two"><button id="gStepMinus">−</button><div class="huge" id="gStepN" style="flex:1;text-align:center">0</div><button id="gStepPlus">+</button></div>
+  <div class="two"><button id="gShort">Short of it</button><button id="gPast">Past it</button><button id="gBeside">At it</button></div>
+  <h2>3. How sure are you?</h2>
+  <div class="two"><button id="gSure">Sure</button><button id="gRough">Roughly</button><button id="gGuess">Guess</button></div>
+  <button class="big go" id="gResSave">Save result</button>
+  <button class="warn" id="gResAtDoor">I'm now at the real door (save snapshot)</button>
+ </div>
+ <div class="sc" id="scSessions">
+  <h1>Recorded sessions</h1>
+  <p>These contain your location and movements. They stay on this phone until you export them.
+     Send the file only to Claude (attach it in the chat). Never upload it to GitHub.</p>
+  <div class="stat" id="gSessStat"></div>
+  <button class="go" id="gExport">Export sessions (Share / Save)</button>
+  <button id="gExportDl">Download file</button>
+  <button class="stop" id="gClearSess">Delete sessions on this phone…</button>
+  <button id="gSessBack">Back</button>
+ </div>
+</div>`);
+document.getElementById("topbar").insertAdjacentHTML("beforeend", `<button id="btnGuide">Guide</button>`);
+const screens = ["scSetup", "scStride", "scChoose", "scAtDoorPick", "scGuide", "scResult", "scSessions"];
+function show(id) { $("gd").classList.add("open"); screens.forEach(s => $(s).classList.toggle("on", s === id)); window.scrollTo(0, 0); $("gd").scrollTop = 0; }
+$("btnGuide").onclick = () => { show("scSetup"); refreshStatus(); };
+$("gClose").onclick = () => { $("gd").classList.remove("open"); };
+
+// ---------------------------------------------------------------- geometry
+let GD = null, O = null, grid = new Map(), CELL = 25;
+fetch("guide_data.json", { cache: "no-cache" }).then(r => r.json()).then(d => {
+  GD = d; O = d.origin;
+  d.buildings.forEach((ring, i) => {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    ring.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
+    for (let gx = Math.floor(x0 / CELL); gx <= Math.floor(x1 / CELL); gx++) for (let gy = Math.floor(y0 / CELL); gy <= Math.floor(y1 / CELL); gy++) {
+      const k = gx + "," + gy; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i);
+    }
+  });
+});
+const ll2xy = (lat, lon) => [(lon - O.lon) * O.kx, (lat - O.lat) * O.ky];
+const xy2ll = (x, y) => [O.lat + y / O.ky, O.lon + x / O.kx];
+function inPoly(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) c = !c; } return c; }
+function inBuilding(x, y) { const l = grid.get(Math.floor(x / CELL) + "," + Math.floor(y / CELL)); if (!l) return false; for (const i of l) if (inPoly(x, y, GD.buildings[i])) return true; return false; }
+const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+const norm180 = a => ((a + 540) % 360) - 180;
+const bearing = (x0, y0, x1, y1) => (deg(Math.atan2(x1 - x0, y1 - y0)) + 360) % 360;
+function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+// ---------------------------------------------------------------- sensors
+const S = { started: false, gps: null, heading: null, headAcc: null, steps: 0, lastStepT: 0, motionOK: false, wake: null };
+function refreshStatus() {
+  const g = S.gps ? `GPS ±${Math.round(S.gps.acc)} m` : "GPS: waiting";
+  const h = S.heading == null ? "Compass: waiting" : `Compass ${Math.round(S.heading)}°` + (S.headAcc > 0 ? ` (±${Math.round(S.headAcc)}°)` : "");
+  const m = S.motionOK ? `Steps counted: ${S.steps}` : "Motion: waiting";
+  $("gStatus").innerHTML = S.started ? `${g}<br>${h}${S.headAcc > 25 ? " – wave the phone in a figure-of-eight to improve it" : ""}<br>${m}<br>Stride: ${prefs.stride.toFixed(2)} m ${prefs.stride_calibrated ? "(calibrated)" : "(default, please calibrate)"}`
+                                     : "Sensors not started.";
+  $("gToChoose").disabled = !(S.started && GD);
+}
+setInterval(() => { if ($("gd").classList.contains("open") && $("scSetup").classList.contains("on")) refreshStatus(); }, 1000);
+
+let AC = null;
+async function startSensors() {
+  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); await AC.resume(); } catch (e) {}
+  try { if (typeof DeviceMotionEvent !== "undefined" && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) { say("Motion permission was refused. Allow it in Settings, Safari, Motion and orientation access."); }
+  try { if (typeof DeviceOrientationEvent !== "undefined" && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  if (!S.started) {
+    window.addEventListener("devicemotion", onMotion);
+    window.addEventListener("deviceorientation", onOrient);
+    window.addEventListener("deviceorientationabsolute", onOrientAbs);
+    navigator.geolocation.watchPosition(onGps, e => say(e.code === 1 ? "Location permission was refused." : "Location unavailable."), { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+    S.started = true; newSession();
+  }
+  await keepAwake();
+  beep(880, 0.12); setTimeout(() => say("Sound check. If you can hear this, sound is working."), 200);
+  refreshStatus();
+}
+async function keepAwake() { try { if ("wakeLock" in navigator) { S.wake = await navigator.wakeLock.request("screen"); } } catch (e) {} }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.started) keepAwake(); else if (G.active) logEv("page_hidden", ""); });
+$("gStart").onclick = startSensors;
+
+function onGps(p) {
+  const t = Date.now(), c = p.coords;
+  S.gps = { t, lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, hdg: c.heading };
+  rec("gps", [t, +c.latitude.toFixed(7), +c.longitude.toFixed(7), Math.round(c.accuracy * 10) / 10, c.speed == null ? null : +c.speed.toFixed(2), c.heading == null ? null : Math.round(c.heading)]);
+  if (GD) PF.gps(S.gps);
+}
+let headX = null, headY = null;
+function setHeading(h, acc) {
+  const t = Date.now();
+  // smooth on the circle (iOS already fuses the gyroscope into this compass heading)
+  const a = 0.25, x = Math.sin(rad(h)), y = Math.cos(rad(h));
+  headX = headX == null ? x : headX + a * (x - headX); headY = headY == null ? y : headY + a * (y - headY);
+  S.heading = (deg(Math.atan2(headX, headY)) + 360) % 360; S.headAcc = acc;
+  if (t - (S.lastHeadRec || 0) > 500) { S.lastHeadRec = t; rec("hd", [t, Math.round(S.heading), acc == null ? null : Math.round(acc)]); }
+}
+function onOrient(e) { if (e.webkitCompassHeading != null && e.webkitCompassHeading >= 0) setHeading(e.webkitCompassHeading, e.webkitCompassAccuracy); }
+function onOrientAbs(e) { if (e.alpha != null && e.webkitCompassHeading == null) setHeading((360 - e.alpha) % 360, null); }
+
+// step detector on the size of the acceleration (works in a hand or pocket)
+const SD = { g: 9.81, s: 0, up: true, peak: 0, valley: 0, avgPeak: 1.5, last: 0, accBuf: [] };
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
+  S.motionOK = true;
+  const t = Date.now(), m = Math.hypot(a.x, a.y, a.z);
+  SD.g += 0.02 * (m - SD.g); SD.s += 0.25 * ((m - SD.g) - SD.s);
+  if (t - (SD.lastAccRec || 0) >= 40) { SD.lastAccRec = t; rec("acc", [t, Math.round(SD.s * 100) / 100]); }
+  const r = e.rotationRate; if (r && r.alpha != null && t - (SD.lastRotRec || 0) >= 100) { SD.lastRotRec = t; rec("rot", [t, Math.round(r.alpha), Math.round(r.beta), Math.round(r.gamma)]); }
+  const hyst = 0.25, thr = Math.max(0.6, 0.45 * SD.avgPeak);
+  if (SD.up) {
+    if (SD.s > SD.peak) SD.peak = SD.s;
+    if (SD.s < SD.peak - hyst) {
+      if (SD.peak > thr && t - SD.last > 280) { SD.avgPeak += 0.2 * (SD.peak - SD.avgPeak); SD.last = t; onStep(t); }
+      SD.up = false; SD.valley = SD.s;
+    }
+  } else {
+    if (SD.s < SD.valley) SD.valley = SD.s;
+    if (SD.s > SD.valley + hyst) { SD.up = true; SD.peak = SD.s; }
+  }
+}
+const stepHeads = [];
+function onStep(t) {
+  S.steps++; rec("step", t);
+  if (STR.on) { STR.n++; $("gStrLive").textContent = STR.n + " steps detected"; }
+  if (S.heading == null || !GD) return;
+  PF.step(S.heading);
+  stepHeads.push(S.heading); if (stepHeads.length > 12) stepHeads.shift();
+  // corner detection: heading turned > 55° over the last 4 steps
+  if (stepHeads.length >= 5 && S.steps - (PF.lastTurnStep || 0) > 6) {
+    const turn = norm180(stepHeads[stepHeads.length - 1] - stepHeads[stepHeads.length - 5]);
+    if (Math.abs(turn) > 55) { PF.lastTurnStep = S.steps; PF.snapJunction(30, 8, "auto_corner_turn " + Math.round(turn)); }
+  }
+}
+
+// ---------------------------------------------------------------- particle filter
+const N = 300;
+const PF = {
+  P: null, stepsSinceReset: 0, lastReset: null, lastGpsUse: 0,
+  init(x, y, sd, why, biasSd = 0) {
+    // biasSd > 0 when we start from a known place (a door): then the GPS offset can be learnt from the walk
+    this.P = [];
+    for (let i = 0; i < N; i++) {
+      let px, py, k = 0;
+      do { px = x + gauss() * sd; py = y + gauss() * sd; k++; } while (inBuilding(px, py) && k < 20);
+      this.P.push({ x: px, y: py, hb: gauss() * 8, s: 1 + gauss() * 0.08, bx: gauss() * biasSd, by: gauss() * biasSd, w: 1 / N });
+    }
+    this.stepsSinceReset = 0; this.lastReset = { t: Date.now(), why }; logEv("reset", why);
+  },
+  ready() { return !!this.P; },
+  gps(g) {
+    if (g.acc > 40) return;
+    const [x, y] = ll2xy(g.lat, g.lon);
+    if (!this.P) { this.init(x, y, Math.max(g.acc, 10), "first_gps"); return; }
+    if (g.t - this.lastGpsUse < 2500) return;  // GPS errors are correlated; don't let repeated fixes overwhelm the steps
+    this.lastGpsUse = g.t;
+    // each guess carries its own idea of the GPS offset (GPS on a high street is often 10 m out in the same direction for minutes)
+    const sd = Math.max(g.acc, 5);
+    this.P.forEach(p => { p.bx += gauss() * 0.4; p.by += gauss() * 0.4;
+      const d2 = (p.x + p.bx - x) ** 2 + (p.y + p.by - y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) ** 0.5 + 1e-6; });
+    this.norm();
+  },
+  step(h) {
+    if (!this.P) return;
+    this.stepsSinceReset++;
+    for (const p of this.P) {
+      const hh = rad(h + p.hb + gauss() * 4), L = prefs.stride * p.s * (1 + gauss() * 0.06);
+      p.x += L * Math.sin(hh); p.y += L * Math.cos(hh);
+      if (inBuilding(p.x, p.y)) p.w *= 0.02;
+    }
+    this.norm(); const e = this.est();
+    rec("est", [Date.now(), +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]);
+  },
+  snapJunction(maxD, sd, why, aheadOnly) {
+    if (!this.P || !GD) return false;
+    const e = this.est();
+    let best = null, bd = 1e9;
+    for (const j of GD.junctions) {
+      const d = Math.hypot(j.x - e.x, j.y - e.y);
+      if (aheadOnly && S.heading != null && Math.abs(norm180(bearing(e.x, e.y, j.x, j.y) - S.heading)) > 100 && d > 6) continue;
+      if (d < bd) { bd = d; best = j; }
+    }
+    if (!best || bd > maxD) { logEv("junction_not_found", why); return false; }
+    this.P.forEach(p => { const d2 = (p.x - best.x) ** 2 + (p.y - best.y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) + 1e-9;
+      if (Math.abs(p.bx) + Math.abs(p.by) < 0.01) { p.bx = gauss() * 8; p.by = gauss() * 8; } });
+    this.norm(); this.stepsSinceReset = 0; this.lastReset = { t: Date.now(), why: why + ": " + best.names.join(" / ") };
+    logEv("junction_reset", this.lastReset.why + ` (moved ${bd.toFixed(1)} m)`);
+    return true;
+  },
+  norm() {
+    let s = 0; for (const p of this.P) s += p.w;
+    if (!(s > 1e-12)) { const g = S.gps; if (g) { const [x, y] = ll2xy(g.lat, g.lon); this.init(x, y, Math.max(g.acc, 10), "lost_reinit_from_gps"); } return; }
+    let n2 = 0; for (const p of this.P) { p.w /= s; n2 += p.w * p.w; }
+    if (1 / n2 < N / 2) this.resample();
+  },
+  resample() {
+    const out = [], step = 1 / N; let u = Math.random() * step, c = this.P[0].w, i = 0;
+    for (let m = 0; m < N; m++) { while (u > c && i < N - 1) { i++; c += this.P[i].w; } const p = this.P[i];
+      out.push({ x: p.x + gauss() * 0.3, y: p.y + gauss() * 0.3, hb: p.hb + gauss() * 1, s: p.s + gauss() * 0.01, bx: p.bx + gauss() * 0.2, by: p.by + gauss() * 0.2, w: 1 / N }); u += step; }
+    this.P = out;
+  },
+  est() {
+    let x = 0, y = 0; for (const p of this.P) { x += p.w * p.x; y += p.w * p.y; }
+    let v = 0, bx = 0, by = 0; for (const p of this.P) { v += p.w * ((p.x - x) ** 2 + (p.y - y) ** 2); bx += p.w * (p.bx || 0); by += p.w * (p.by || 0); }
+    return { x, y, sd: Math.sqrt(v), gps_bias: [bx, by] };
+  }
+};
+
+// ---------------------------------------------------------------- audio
+function beep(f, dur, vol = 0.25, when = 0) {
+  if (!AC) return; const t0 = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
+  o.frequency.value = f; o.type = "sine"; g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.005); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  o.connect(g).connect(AC.destination); o.start(t0); o.stop(t0 + dur + 0.02);
+}
+function chime() { beep(660, 0.25, 0.3, 0); beep(880, 0.25, 0.3, 0.18); beep(1320, 0.5, 0.3, 0.36); }
+let voice = null;
+function pickVoice() { const v = speechSynthesis.getVoices(); voice = v.find(x => x.lang === "en-GB") || v.find(x => x.lang && x.lang.startsWith("en")) || null; }
+if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function say(text, interrupt = true) {
+  if (!("speechSynthesis" in window)) return;
+  if (interrupt) speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); if (voice) u.voice = voice; u.lang = "en-GB"; u.rate = 1.05;
+  speechSynthesis.speak(u); if (G.active) rec("said", [Date.now(), text]);
+}
+
+// ---------------------------------------------------------------- sessions (private, on this phone)
+let SES = null, G = { active: false };
+function loadAll() { try { return JSON.parse(localStorage.getItem(STORE)) || { sessions: [] }; } catch { return { sessions: [] }; } }
+function newSession() {
+  SES = { id: "s" + Date.now(), started: new Date().toISOString(), app: "waychain-guide", version: 1, ua: navigator.userAgent,
+          stride_m: prefs.stride, stride_calibrated: prefs.stride_calibrated, attempts: [], at_door: [], calibrations: [], free: { gps: [], step: [], hd: [], est: [], acc: [], rot: [], ev: [] } };
+  persist();
+}
+function persist() {
+  if (!SES) return;
+  const all = loadAll(); const i = all.sessions.findIndex(s => s.id === SES.id);
+  if (i >= 0) all.sessions[i] = SES; else all.sessions.push(SES);
+  try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (e) { toast2("Phone storage full: please export sessions"); }
+}
+setInterval(persist, 5000);
+function cur() { return G.active && G.att ? G.att.log : (SES ? SES.free : null); }
+function rec(kind, v) { const L = cur(); if (!L) return; (L[kind] = L[kind] || []).push(v);
+  // keep the between-attempt log from growing without limit
+  if (!G.active && L[kind].length > 3000) L[kind].splice(0, L[kind].length - 3000); }
+function logEv(type, detail) { rec("ev", [Date.now(), type, detail]); }
+function toast2(m) { if (typeof toast === "function") toast(m); }
+
+function snapshot(door, why) {
+  const e = PF.ready() ? PF.est() : null, g = S.gps;
+  const s = { t: new Date().toISOString(), why, door_id: door.id, door_osm_id: door.osm_id, door_name: door.name,
+    door_map_lat: door.lat, door_map_lon: door.lon,
+    gps: g ? { lat: +g.lat.toFixed(7), lon: +g.lon.toFixed(7), acc_m: Math.round(g.acc * 10) / 10, age_s: Math.round((Date.now() - g.t) / 100) / 10 } : null,
+    heading_deg: S.heading == null ? null : Math.round(S.heading), compass_acc_deg: S.headAcc,
+    steps_since_reset: PF.stepsSinceReset, metres_since_reset: +(PF.stepsSinceReset * prefs.stride).toFixed(1), last_reset: PF.lastReset,
+    fused: e ? (() => { const [la, lo] = xy2ll(e.x, e.y); return { lat: +la.toFixed(7), lon: +lo.toFixed(7), spread_m: +e.sd.toFixed(1) }; })() : null,
+    fused_to_map_door_m: e ? +Math.hypot(e.x - door.x, e.y - door.y).toFixed(1) : null, stride_m: prefs.stride };
+  SES.at_door.push(s); if (G.active && G.att) G.att.at_door.push(s); persist();
+  return s;
+}
+
+// ---------------------------------------------------------------- stride calibration
+const STR = { on: false, n: 0, t0: 0 };
+$("gStrideBtn").onclick = () => { if (!S.started) { say("Please start sensors first."); return; } show("scStride"); say("Stride calibration. Type the length, then tap Start and walk it, counting your steps."); };
+$("gStrBack").onclick = () => { STR.on = false; show("scSetup"); refreshStatus(); };
+$("gStrGo").onclick = () => {
+  if (!STR.on) { STR.on = true; STR.n = 0; STR.t0 = Date.now(); $("gStrGo").textContent = "Stop"; $("gStrLive").textContent = "0 steps detected"; beep(880, 0.1); say("Go. Count your steps."); }
+  else { STR.on = false; $("gStrGo").textContent = "Start again"; beep(660, 0.2); say(`Stopped. ${STR.n} steps detected. Now type how many steps you counted, then save.`); }
+};
+$("gStrSave").onclick = () => {
+  const dist = parseFloat($("gStrDist").value), counted = parseInt($("gStrCount").value, 10);
+  const n = counted > 0 ? counted : STR.n;
+  if (!(dist > 2) || !(n > 2)) { say("Please enter the length, and walk it first."); return; }
+  prefs.stride = Math.round(dist / n * 1000) / 1000; prefs.stride_calibrated = true;
+  prefs.detector_ratio = STR.n && counted ? Math.round(STR.n / counted * 100) / 100 : null; savePrefs();
+  SES.calibrations.push({ t: new Date().toISOString(), length_m: dist, counted, detected: STR.n, stride_m: prefs.stride, seconds: Math.round((Date.now() - STR.t0) / 1000) });
+  SES.stride_m = prefs.stride; SES.stride_calibrated = true; persist();
+  let msg = `Saved. Your stride is ${Math.round(prefs.stride * 100)} centimetres.`;
+  if (prefs.detector_ratio && Math.abs(prefs.detector_ratio - 1) > 0.1) msg += ` Note: the phone counted ${STR.n} steps and you counted ${counted}, so step detection is off by ${Math.round(Math.abs(prefs.detector_ratio - 1) * 100)} percent.`;
+  say(msg); show("scSetup"); refreshStatus();
+};
+
+// ---------------------------------------------------------------- choosing a door
+function doorsList() {
+  if (typeof features === "undefined" || !GD) return [];
+  return features.filter(f => GD.doors[f.properties.id]).map(f => {
+    const p = f.properties, d = GD.doors[p.id];
+    return { id: p.id, osm_id: p.osm_id, name: p.name, x: d.x, y: d.y, info: d, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0],
+             method: p.method, confidence: p.confidence, colour: p.confidence_colour, status: p.status, street: p.street };
+  });
+}
+function whereAmI() {
+  if (PF.ready()) { const e = PF.est(); return { x: e.x, y: e.y, sd: e.sd }; }
+  if (S.gps) { const [x, y] = ll2xy(S.gps.lat, S.gps.lon); return { x, y, sd: S.gps.acc }; }
+  return null;
+}
+let listCount = 6;
+function nearest(n) {
+  const me = whereAmI(); if (!me) return [];
+  return doorsList().map(d => Object.assign(d, { dist: Math.hypot(d.x - me.x, d.y - me.y) })).sort((a, b) => a.dist - b.dist).slice(0, n);
+}
+const tag = d => d.method === "survey" ? "" : (d.status === "frontage only" ? ", frontage only" : "");
+function showChoose(speak = true) {
+  show("scChoose");
+  const me = whereAmI();
+  const gpsOnly = PF.lastReset && /gps/.test(PF.lastReset.why);
+  $("gWhere").textContent = (me ? `Position known to about ±${Math.round(me.sd)} m. ` : "Waiting for position… ") +
+    (gpsOnly ? "Best results: first stand at a shop door you know and tap the orange button below." : "");
+  const L = nearest(listCount);
+  $("gDoorList").innerHTML = "";
+  L.forEach(d => {
+    const b = document.createElement("button"); b.className = "big";
+    b.textContent = `${d.name}, ${Math.round(d.dist)} m${tag(d)}`; b.onclick = () => startGuide(d);
+    $("gDoorList").appendChild(b);
+  });
+  if (speak && L.length) say("Doors nearby: " + L.map(d => `${d.name}, ${Math.round(d.dist)} metres${tag(d)}`).join(". ") + ".");
+}
+$("gToChoose").onclick = () => { listCount = 6; showChoose(); };
+$("gMore").onclick = () => { listCount += 6; showChoose(); };
+$("gRepeatList").onclick = () => showChoose(true);
+$("gChooseBack").onclick = () => { show("scSetup"); refreshStatus(); };
+$("gAtDoorNow").onclick = () => {
+  show("scAtDoorPick"); $("gAtDoorList").innerHTML = "";
+  nearest(8).forEach(d => { const b = document.createElement("button"); b.className = "big"; b.textContent = `${d.name}, ${Math.round(d.dist)} m`;
+    b.onclick = () => { snapshot(d, "standing_at_door_start"); const o = d.info.out;
+      PF.init(d.x + o[0] * 1.0, d.y + o[1] * 1.0, 2.5, "start_at_door: " + d.name, 10); beep(880, 0.1); say(`Saved. Tracking from ${d.name}.`); showChoose(false); };
+    $("gAtDoorList").appendChild(b); });
+  say("Which door are you at? " + nearest(8).map(d => d.name).join(", "));
+};
+$("gAtDoorBack").onclick = () => showChoose(false);
+
+// ---------------------------------------------------------------- guiding
+let loop = null, nextTick = 0, ticksOn = true;
+function startGuide(d) {
+  if (!PF.ready()) { say("I don't know where you are yet. Wait for GPS, or tell me which door you are standing at."); return; }
+  const e = PF.est();
+  G = { active: true, door: d, t0: Date.now(), lastHint: 0, lastBand: null, passed: {}, warnedBeyond: false, arrived: false,
+        startAlong: alongOf(d, e), att: { log: { gps: [], step: [], hd: [], est: [], acc: [], rot: [], ev: [], said: [] }, at_door: [] } };
+  G.fromGpsOnly = !!(PF.lastReset && /gps/.test(PF.lastReset.why));
+  G.att.meta = { id: "a" + Date.now(), started: new Date().toISOString(), door: { id: d.id, osm_id: d.osm_id, name: d.name, lat: d.lat, lon: d.lon,
+                 method: d.method, confidence: d.confidence, status: d.status, frontage: d.info.frontage, out: d.info.out },
+                 start: { est: { x: +e.x.toFixed(2), y: +e.y.toFixed(2), sd: +e.sd.toFixed(2) }, gps: S.gps ? { lat: S.gps.lat, lon: S.gps.lon, acc: S.gps.acc } : null,
+                          last_reset: PF.lastReset, steps_since_reset: PF.stepsSinceReset }, stride_m: prefs.stride, origin: O };
+  logEv("guide_start", d.name);
+  show("scGuide"); $("gTarget").textContent = d.name; $("gMute").textContent = "Ticks on"; ticksOn = true;
+  hint(true); clearInterval(loop); loop = setInterval(tickLoop, 100);
+}
+function alongOf(d, e) { const f = d.info.fdir; return (e.x - d.x) * f[0] + (e.y - d.y) * f[1]; }
+function sideOf(d, e) { const o = d.info.out; return (e.x - d.x) * o[0] + (e.y - d.y) * o[1]; }
+function relDir(rb) {
+  const a = Math.abs(rb), s = rb < 0 ? "left" : "right";
+  if (a < 12) return "straight ahead"; if (a < 60) return "ahead on your " + s; if (a < 120) return "on your " + s; return "behind you";
+}
+function walkSign() { // +1 if walking towards the frontage's "plus" direction
+  if (S.heading == null) return 1; const f = G.door.info.fdir; const hx = Math.sin(rad(S.heading)), hy = Math.cos(rad(S.heading));
+  return hx * f[0] + hy * f[1] >= 0 ? 1 : -1;
+}
+function hint(force) {
+  const d = G.door, e = PF.est(), lat0 = Math.abs(sideOf(d, e));
+  const dist = lat0 < 8 ? Math.abs(alongOf(d, e)) : Math.hypot(d.x - e.x, d.y - e.y);
+  const rb = S.heading == null ? 0 : norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
+  const ws = walkSign(), nbBefore = ws > 0 ? d.info.nb_minus : d.info.nb_plus, nbAfter = ws > 0 ? d.info.nb_plus : d.info.nb_minus;
+  let t = `${d.name} is ${relDir(rb)}, ${Math.round(dist)} metres`;
+  if (nbBefore.length && nbAfter.length) t += `, between ${nbBefore[0].name} and ${nbAfter[0].name}`;
+  else if (nbAfter.length) t += `, just before ${nbAfter[0].name}`;
+  else if (nbBefore.length) t += `, just after ${nbBefore[0].name}`;
+  if (e.sd > 12) t += ". Position uncertain";
+  if (G.fromGpsOnly && !G.warnedGps) { G.warnedGps = true; t += ". I started from GPS only, which can be 10 metres out. Tap 'I'm at a street corner' when you pass one"; }
+  if (d.status === "frontage only" && d.method !== "survey") t += ". Door position along the shopfront is uncertain";
+  say(t + "."); G.lastHint = Date.now();
+}
+function tickLoop() {
+  if (!G.active || !PF.ready()) return;
+  const d = G.door, e = PF.est(), now = Date.now();
+  const a = alongOf(d, e), lat = Math.abs(sideOf(d, e));
+  // on the pavement in front of the frontage, "distance" = how far along the shopfront the door still is
+  const dist = lat < 8 ? Math.abs(a) : Math.hypot(d.x - e.x, d.y - e.y);
+  const rb = S.heading == null ? 0 : norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
+  $("gDist").textContent = `${Math.round(dist)} m`;
+  $("gDir").textContent = `${relDir(rb)} · position ±${Math.round(e.sd)} m · steps ${PF.stepsSinceReset} since last reset`;
+  if (now - (G.lastEstRec || 0) > 1000) { G.lastEstRec = now; rec("est", [now, +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]); }
+  // ticks: faster when closer; pitch rises as you face the door
+  if (ticksOn && now >= nextTick && !G.arrived) {
+    const facing = 1 - Math.abs(rb) / 180;
+    beep(400 + 900 * facing * facing, 0.035, 0.22);
+    nextTick = now + Math.max(130, Math.min(1500, 90 + dist * 45));
+  }
+  // spoken hints: on distance bands and every 15 s
+  const band = dist > 50 ? 50 : dist > 30 ? 30 : dist > 20 ? 20 : dist > 10 ? 10 : dist > 5 ? 5 : 0;
+  if (band !== G.lastBand && band > 0) { G.lastBand = band; if (now - G.lastHint > 3000) hint(); }
+  else if (now - G.lastHint > 15000 && dist > 4) hint();
+  // neighbours passed / gone-too-far warning
+  const ws = walkSign();
+  if (lat < 14) {
+    for (const n of d.info.nb_minus.concat(d.info.nb_plus)) {
+      const k = n.name, rel = ws * (a - n.along), prev = G.passed[k + "_rel"];
+      if (prev != null && prev < 0 && rel >= 0 && !G.passed[k] && Math.abs(a - n.along) < 6) { G.passed[k] = true; say(`You've just passed ${k}.`, false); logEv("passed", k); }
+      G.passed[k + "_rel"] = rel;
+    }
+    const after = ws > 0 ? d.info.nb_plus : d.info.nb_minus;
+    if (!G.warnedBeyond && after.length && dist < 20) { G.warnedBeyond = true; say(`If you reach ${after[0].name}, you've gone too far.`, false); }
+  }
+  // arrival: within 1.5 m, or walked past the door along its frontage
+  const moved = PF.stepsSinceReset > 2 || now - G.t0 > 8000;
+  const crossed = G.startAlong != null && Math.sign(a) !== Math.sign(G.startAlong) && Math.abs(G.startAlong) > 1 && lat < 12;
+  if (!G.arrived && moved && lat < 8 && (Math.abs(a) < 0.8 || (crossed && Math.abs(a) < 3))) arrive(Math.abs(a) < 0.8 ? "level_with_door" : "walked_past");
+  else if (!G.arrived && moved && lat >= 8 && Math.hypot(d.x - e.x, d.y - e.y) < 1.5) arrive("within_1_5m");
+}
+function arrive(why) {
+  G.arrived = true; const d = G.door, e = PF.est();
+  const rb = S.heading == null ? 0 : norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
+  chime(); setTimeout(() => say(`Arrived. ${d.name} should be ${rb < 0 ? "on your left" : "on your right"}${Math.abs(rb) > 120 ? ", just behind you" : ""}.`), 900);
+  const [la, lo] = xy2ll(e.x, e.y);
+  G.att.meta.arrival = { t: new Date().toISOString(), why, est: { x: +e.x.toFixed(2), y: +e.y.toFixed(2), lat: +la.toFixed(7), lon: +lo.toFixed(7), sd: +e.sd.toFixed(2) },
+                         est_to_map_door_m: +Math.hypot(d.x - e.x, d.y - e.y).toFixed(2), est_along_m: +alongOf(d, e).toFixed(2), est_out_m: +sideOf(d, e).toFixed(2),
+                         gps_bias_est: e.gps_bias.map(v => +v.toFixed(1)), heading: S.heading, steps_since_reset: PF.stepsSinceReset,
+                         gps: S.gps ? { lat: S.gps.lat, lon: S.gps.lon, acc: S.gps.acc, age_s: (Date.now() - S.gps.t) / 1000 } : null };
+  logEv("arrived", why); showResult();
+}
+$("gHint").onclick = () => G.active && hint(true);
+$("gMute").onclick = () => { ticksOn = !ticksOn; $("gMute").textContent = ticksOn ? "Ticks on" : "Ticks off"; };
+$("gSide").onclick = () => { const ok = PF.snapJunction(35, 6, "manual_side_street", true); beep(ok ? 990 : 300, 0.12); say(ok ? "Thanks, position updated." : "I can't see a side street near here.", false); };
+$("gCorner").onclick = () => { const ok = PF.snapJunction(35, 5, "manual_corner"); beep(ok ? 990 : 300, 0.12); say(ok ? "Thanks, position updated." : "I can't see a corner near here.", false); };
+$("gAtDoor").onclick = () => { if (!G.active) return; snapshot(G.door, "at_real_door_during_guidance"); logEv("at_door_tap", G.door.name); beep(1200, 0.15); say("Saved: you are at the door.");
+  if (!G.arrived) { G.att.meta.arrival = G.att.meta.arrival || null; G.arrived = true; G.att.meta.reached_by_user = true; showResult(); } };
+$("gArrivedManual").onclick = () => { if (G.active && !G.arrived) arrive("user_said_arrived"); };
+$("gStop").onclick = () => { if (!G.active) return; G.att.meta.result = { outcome: "stopped", t: new Date().toISOString() }; endAttempt(); showChoose(false); say("Stopped."); };
+$("gDebug").onclick = () => { $("gd").classList.remove("open"); drawDebug(); toast2("Tap Guide to go back"); };
+
+// ---------------------------------------------------------------- result
+const RES = { outcome: null, steps: 0, dir: null, sure: null };
+const OUTCOMES = [["at_door", "At the door"], ["within_1m", "Within 1 m"], ["within_2m", "Within 2 m"], ["2_5m", "2 to 5 m"], ["more_5m", "More than 5 m"], ["wrong_shop", "Wrong shop"]];
+function showResult() {
+  clearInterval(loop); show("scResult"); Object.assign(RES, { outcome: null, steps: 0, dir: null, sure: null });
+  $("gResFor").textContent = `Target: ${G.door.name}. Look up now and record where the real door is.`;
+  $("gOutcome").innerHTML = ""; OUTCOMES.forEach(([k, l]) => { const b = document.createElement("button"); b.textContent = l; b.dataset.k = k;
+    b.onclick = () => { RES.outcome = k; [...$("gOutcome").children].forEach(c => c.classList.toggle("sel", c === b)); }; $("gOutcome").appendChild(b); });
+  $("gStepN").textContent = "0"; ["gShort", "gPast", "gBeside", "gSure", "gRough", "gGuess"].forEach(i => $(i).classList.remove("sel"));
+}
+$("gStepMinus").onclick = () => { RES.steps = Math.max(0, RES.steps - 1); $("gStepN").textContent = RES.steps; };
+$("gStepPlus").onclick = () => { RES.steps++; $("gStepN").textContent = RES.steps; };
+[["gShort", "short"], ["gPast", "past"], ["gBeside", "at"]].forEach(([i, v]) => $(i).onclick = () => { RES.dir = v; ["gShort", "gPast", "gBeside"].forEach(j => $(j).classList.toggle("sel", j === i)); });
+[["gSure", "sure"], ["gRough", "roughly"], ["gGuess", "guess"]].forEach(([i, v]) => $(i).onclick = () => { RES.sure = v; ["gSure", "gRough", "gGuess"].forEach(j => $(j).classList.toggle("sel", j === i)); });
+$("gResAtDoor").onclick = () => { snapshot(G.door, "at_real_door_after_arrival"); logEv("at_door_tap_after", G.door.name); beep(1200, 0.15); say("Saved: you are at the real door."); };
+$("gResSave").onclick = () => {
+  if (!RES.outcome) { say("Please choose a result first."); return; }
+  G.att.meta.result = { outcome: RES.outcome, steps_from_door: RES.steps, short_or_past: RES.dir, certainty: RES.sure, stride_m: prefs.stride,
+                        metres_from_door: +(RES.steps * prefs.stride).toFixed(2), t: new Date().toISOString() };
+  endAttempt(); say("Saved."); showChoose(false);
+};
+function endAttempt() {
+  clearInterval(loop);
+  if (G.att) { G.att.meta.ended = new Date().toISOString(); SES.attempts.push(Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door })); persist(); }
+  G = { active: false };
+}
+
+// ---------------------------------------------------------------- debug drawing on the survey map
+let dbg = null;
+function drawDebug() {
+  if (typeof map === "undefined" || !PF.ready()) return;
+  if (dbg) map.removeLayer(dbg); dbg = L.layerGroup().addTo(map);
+  PF.P.forEach((p, i) => { if (i % 3) return; L.circleMarker(xy2ll(p.x, p.y), { radius: 2, color: "#0a5bd3", weight: 0, fillOpacity: .5 }).addTo(dbg); });
+  const e = PF.est(); L.circle(xy2ll(e.x, e.y), { radius: e.sd, color: "#0a5bd3", weight: 2, fill: false }).addTo(dbg);
+  if (S.gps) L.circle([S.gps.lat, S.gps.lon], { radius: S.gps.acc, color: "#c4302b", weight: 1, fillOpacity: .05 }).addTo(dbg);
+  if (G.door) L.circleMarker([G.door.lat, G.door.lon], { radius: 8, color: "#000", weight: 3, fill: false }).addTo(dbg);
+  map.setView(xy2ll(e.x, e.y), 19);
+}
+
+// ---------------------------------------------------------------- export
+function sessStat() { const a = loadAll(); const n = a.sessions.reduce((s, x) => s + x.attempts.length, 0), m = a.sessions.reduce((s, x) => s + x.at_door.length, 0);
+  $("gSessStat").textContent = `${a.sessions.length} sessions, ${n} guided attempts, ${m} "at the door" snapshots. About ${Math.round(JSON.stringify(a).length / 1024)} KB.`; }
+$("gSessions").onclick = () => { persist(); sessStat(); show("scSessions"); };
+$("gSessBack").onclick = () => { show("scSetup"); refreshStatus(); };
+const exName = () => `waychain-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
+$("gExport").onclick = async () => {
+  persist(); const txt = JSON.stringify(Object.assign({ exported_at: new Date().toISOString(), private: "contains location data - do not publish" }, loadAll()));
+  const file = new File([txt], exName(), { type: "application/json" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waychain sessions" }); } catch (e) {} }
+  else $("gExportDl").onclick();
+};
+$("gExportDl").onclick = () => { persist(); const txt = JSON.stringify(Object.assign({ exported_at: new Date().toISOString() }, loadAll()));
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "application/json" })); a.download = exName(); document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000); };
+$("gClearSess").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone.")) return;
+  localStorage.removeItem(STORE); SES = null; if (S.started) newSession(); sessStat(); };
+
+window.WaychainGuide = { PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
+})();
