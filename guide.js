@@ -44,6 +44,7 @@ document.body.insertAdjacentHTML("beforeend", `
   <button id="gSpeechMode"></button>
   <button id="gStrideBtn">Measure stride (optional, for testing only)</button>
   <button id="gToChoose" disabled>Choose a door</button>
+  <button class="go" id="gExportTop">Export session data (private file)</button>
   <button id="gSessions">My recorded sessions</button>
   <button id="gSensorTest" onclick="location.href='sensors.html'">Sensor test page</button>
   <button id="gClose">Back to the survey map</button>
@@ -110,7 +111,7 @@ document.body.insertAdjacentHTML("beforeend", `
  <div class="sc" id="scSessions">
   <h1>Recorded sessions</h1>
   <p>These contain your location and movements. They stay on this phone until you export them.
-     Send the file only to Claude (attach it in the chat). Never upload it to GitHub.</p>
+     Save or send the file only to your own computer (for example Save to Files, or email it to yourself). Never upload it to GitHub.</p>
   <div class="stat" id="gSessStat"></div>
   <button class="go" id="gExport">Export sessions (Share / Save)</button>
   <button id="gExportDl">Download file</button>
@@ -594,12 +595,15 @@ function newSession() {
 }
 function persist() {
   if (!SES) return;
+  if (G.active && G.att) SES.live_attempt = Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door, in_progress: true, saved_at: new Date().toISOString() });
+  else delete SES.live_attempt;
   const i = ALL.findIndex(s => s.id === SES.id);
   if (i >= 0) ALL[i] = SES; else ALL.push(SES);
   if (DB) idbPut(SES); else idbReady.then(() => idbPut(SES));
 }
 setInterval(persist, 10000);
 window.addEventListener("pagehide", persist);
+document.addEventListener("visibilitychange", () => { if (document.hidden) persist(); });   // iPhone: switching app / locking
 function cur() { return G.active && G.att ? G.att.log : (SES ? SES.free : null); }
 function rec(kind, v) { const L = cur(); if (!L) return; (L[kind] = L[kind] || []).push(v);
   // keep the between-attempt log from growing without limit
@@ -901,8 +905,8 @@ $("gResSave").onclick = () => {
 };
 function endAttempt() {
   clearInterval(loop);
-  if (G.att) { G.att.meta.ended = new Date().toISOString(); SES.attempts.push(Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door })); persist(); }
-  G = { active: false };
+  if (G.att) { G.att.meta.ended = new Date().toISOString(); SES.attempts.push(Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door })); }
+  G = { active: false }; persist();
 }
 
 // ---------------------------------------------------------------- compass, pinpoint, facing
@@ -1039,18 +1043,24 @@ function drawDebug() {
 }
 
 // ---------------------------------------------------------------- export
-function sessStat() { const a = loadAll(); const n = a.sessions.reduce((s, x) => s + x.attempts.length, 0), m = a.sessions.reduce((s, x) => s + x.at_door.length, 0);
-  $("gSessStat").textContent = `${a.sessions.length} sessions, ${n} guided attempts, ${m} "at the door" snapshots. About ${Math.round(JSON.stringify(a).length / 1024)} KB.`; }
+function sessStat() { const a = loadAll(); const n = a.sessions.reduce((s, x) => s + x.attempts.length, 0), m = a.sessions.reduce((s, x) => s + x.at_door.length, 0), u = a.sessions.filter(x => x.live_attempt).length;
+  $("gSessStat").textContent = `${a.sessions.length} sessions, ${n} finished guided walks${u ? `, ${u} unfinished walk${u > 1 ? "s" : ""}` : ""}, ${m} "at the door" snapshots. About ${Math.round(JSON.stringify(a).length / 1024)} KB.`; }
 $("gSessions").onclick = () => { persist(); sessStat(); show("scSessions"); };
 $("gSessBack").onclick = () => { show("scSetup"); refreshStatus(); };
-const exName = () => `waychain-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
-$("gExport").onclick = async () => {
+const exName = () => `waychain-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
+async function exportSessions() {
   persist(); const txt = JSON.stringify(Object.assign({ exported_at: new Date().toISOString(), private: "contains location data - do not publish" }, loadAll()));
   const file = new File([txt], exName(), { type: "application/json" });
   if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waychain sessions" }); } catch (e) {} }
   else $("gExportDl").onclick();
-};
-$("gExportDl").onclick = () => { persist(); const txt = JSON.stringify(Object.assign({ exported_at: new Date().toISOString() }, loadAll()));
+}
+$("gExport").onclick = exportSessions;
+$("gExportTop").onclick = exportSessions;
+// same button in the survey map's Export panel (that panel's own export is answers only, with no location)
+(() => { const card = document.querySelector("#exportDlg .card"); if (!card) return;
+  card.insertAdjacentHTML("beforeend", `<h2 style="margin:16px 0 4px">Guidance sessions</h2><div class="stats" id="gExpStats2">Private: contains your GPS positions, compass and motion readings. Save or send only to your own computer.</div><button id="gExportMap">Export session data (private file)</button>`);
+  document.getElementById("gExportMap").onclick = exportSessions; })();
+$("gExportDl").onclick = () => { persist(); const txt = JSON.stringify(Object.assign({ exported_at: new Date().toISOString(), private: "contains location data - do not publish" }, loadAll()));
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "application/json" })); a.download = exName(); document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000); };
 $("gClearSess").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone.")) return;
   ALL = []; localStorage.removeItem(STORE); if (DB) DB.transaction("sessions", "readwrite").objectStore("sessions").clear();
