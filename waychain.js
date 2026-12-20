@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-9";
+const BUILD = "device-10";
 // Two areas, each with its own data files. Chosen by ?area=ely in the link, else the last area used, else St Albans;
 // the first GPS fix switches to the other area if you are clearly there (see areaCheck in the map code).
 const AREAS = { stalbans: { name: "St Albans", guide: "guide_data.json", doors: "entrances.geojson", lat: 51.7525, lon: -0.3386 },
@@ -952,12 +952,20 @@ $("sClear").onclick = () => { if (!confirm("Delete all recorded sessions on this
 function exportBtnState() { const has = SES && ((SES.attempts || []).length || (SES.at_door || []).length);
   $("dExport").hidden = !(has && !G.active && DEV.state !== "pick"); }
 setInterval(exportBtnState, 500);
-// First GPS fix: if you are clearly in the other area, switch to it (once)
+// Each area has its own door file. Switch area (reload with ?area=) when you are, or look, clearly in the other one.
+function areaDist(k, lat, lon) { return Math.hypot((lat - AREAS[k].lat) * 110540, (lon - AREAS[k].lon) * 111320 * Math.cos(lat * Math.PI / 180)); }
+function areaFor(lat, lon) { const best = Object.keys(AREAS).sort((a, b) => areaDist(a, lat, lon) - areaDist(b, lat, lon))[0];
+  return best !== AREA && areaDist(best, lat, lon) < 15000 && areaDist(AREA, lat, lon) > 15000 ? best : null; }
+function switchArea(k, why) { localStorage.setItem("waychain-area", k); logEv("area_switch", k + " (" + why + ")"); persist();
+  const u = new URL(location.href); u.searchParams.set("area", k); location.replace(u.toString()); }
+// First GPS fix: if you are clearly in the other area, switch to it (once), unless you moved the map there yourself this visit
 let areaChecked = false;
 setInterval(() => { if (areaChecked || !S.gps || G.active) return; areaChecked = true;
-  const dist = k => Math.hypot((S.gps.lat - AREAS[k].lat) * 110540, (S.gps.lon - AREAS[k].lon) * 111320 * Math.cos(S.gps.lat * Math.PI / 180));
-  const best = Object.keys(AREAS).sort((a, b) => dist(a) - dist(b))[0];
-  if (best !== AREA && dist(best) < 15000 && dist(AREA) > 15000) { localStorage.setItem("waychain-area", best); logEv("area_switch", best); persist(); location.reload(); } }, 1000);
+  if (sessionStorage.getItem("waychain-area-by-map")) return;
+  const k = areaFor(S.gps.lat, S.gps.lon); if (k) switchArea(k, "gps"); }, 1000);
+// Moving the map to the other area shows that area's doors
+map.on("moveend", () => { if (G.active || $("devScreen").classList.contains("on") || map.getZoom() < 9) return;
+  const c = map.getCenter(), k = areaFor(c.lat, c.lng); if (k) { sessionStorage.setItem("waychain-area-by-map", "1"); switchArea(k, "map"); } });
 
 // ---- load data
 fetch(AREAS[AREA].doors, { cache: "no-cache" }).then(r => r.json()).then(fc => {
