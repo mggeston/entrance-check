@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-4";
+const BUILD = "device-5";
 const $ = id => document.getElementById(id);
 const STORE = "waychain-sessions-v1", PREFS = "waychain-prefs-v1";
 const prefs = Object.assign({ speech: "app", stride_scale: 1, stride_scale_n: 0 }, JSON.parse(localStorage.getItem(PREFS) || "{}"));
@@ -322,6 +322,7 @@ function say(text, interrupt = true, onDone) {
     const L = $("gLive"); L.textContent = ""; setTimeout(() => { L.textContent = text; }, 60);
     rec("said", [Date.now(), text, "voiceover"]); return;
   }
+  if (sayClips(text, interrupt, onDone)) return;   // recorded voice through the tick engine (works on silent)
   if (!("speechSynthesis" in window)) return;
   const busy = speechSynthesis.speaking || speechSynthesis.pending;
   if (interrupt) { SAY_GEN++; SAY_AT = 0; if (busy) speechSynthesis.cancel(); }
@@ -505,7 +506,7 @@ function afterPermission() {
     S.started = true; S.startT = Date.now();
   }
   logEv("permissions", JSON.stringify(S.perm));
-  if (!S.silentReminded) { S.silentReminded = true; setTimeout(() => say("If you can't hear ticks, turn off silent mode and turn the volume up.", false), 400); }
+  if (!S.silentReminded) { S.silentReminded = true; setTimeout(() => say("If you can't hear ticks, turn the volume up.", false), 400); }
 }
 // first tap anywhere unlocks sound and asks for compass and motion
 document.addEventListener("click", function firstTap() { document.removeEventListener("click", firstTap, true); startSensors(); }, true);
@@ -555,6 +556,83 @@ function steerWords(rb) { const a = Math.abs(rb), s = rb < 0 ? "left" : "right";
 function whereWords(me, d) {   // "ahead on your left" with a compass; "to the north-east" without
   const b = bearing(me.x, me.y, d.x, d.y);
   return S.heading == null || !compassLive() ? "to the " + cardOf(b) : sideWords(norm180(b - S.heading));
+}
+
+
+// ================================================================ the app's voice (works with the silent switch on)
+// iPhone mutes web speech when the silent switch is on, but not sounds played like the ticks. So sentences are
+// spoken from recorded clips (Piper TTS voice "cori", public domain; app/voice.json, made by scripts/76_voice_clips.py)
+// played through the tick sound engine. Any sentence with a word that has no clip falls back to the phone's voice.
+const VOICE = { clips: null, bufs: new Map(), srcs: [], gen: 0, endT: 0, pending: 0 };
+fetch("voice.json?v=1").then(r => r.json()).then(j => { VOICE.clips = j.clips; logEv("voice_loaded", Object.keys(j.clips).length); }).catch(e => logEv("voice_load_failed", String(e)));
+const vnorm = s => s.toLowerCase().replace(/&/g, " and ").replace(/[\u2019']/g, "").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/_/g, " ").replace(/\s+/g, " ").trim();
+function numKeys(n) {   // 837 -> 800, and, 37 ; 1032 -> 1000, and, 32
+  const out = []; if (n >= 10000) return null;
+  if (n >= 1000) { out.push(String(Math.floor(n / 1000) * 1000)); n %= 1000; }
+  if (n >= 100) { out.push(String(Math.floor(n / 100) * 100)); n %= 100; }
+  if (n > 0) { if (out.length) out.push("and"); out.push(String(n)); } else if (!out.length) out.push("0");
+  return out;
+}
+// text -> [{key} | {pause: seconds}], or null if something has no clip
+function voicePlan(text) {
+  const C = VOICE.clips; if (!C) return null;
+  const words = [];   // {w, pause}
+  for (const raw of text.split(/\s+/)) {
+    if (!raw) continue;
+    const p = /[.?!:]$/.test(raw) ? 0.28 : /,$/.test(raw) ? 0.14 : 0;
+    const ws = vnorm(raw).split(" ").filter(Boolean);
+    ws.forEach((w, i) => words.push({ w, pause: i === ws.length - 1 ? p : 0 }));
+  }
+  const plan = []; let i = 0;
+  while (i < words.length) {
+    let hit = 0;
+    for (let n = Math.min(12, words.length - i); n >= 1; n--) { if (C[words.slice(i, i + n).map(x => x.w).join(" ")] != null) { hit = n; break; } }
+    if (hit) { plan.push({ key: words.slice(i, i + hit).map(x => x.w).join(" ") }); i += hit; }
+    else if (/^\d+$/.test(words[i].w)) {   // big numbers: build from parts, then "metres" as its own clip
+      const ks = numKeys(+words[i].w); if (!ks || ks.some(k => C[k] == null)) return null;
+      ks.forEach(k => plan.push({ key: k })); i += 1;
+    } else return null;
+    const pz = words[i - 1].pause; if (pz) plan.push({ pause: pz });
+  }
+  return plan;
+}
+async function voiceBuf(key) {
+  if (VOICE.bufs.has(key)) return VOICE.bufs.get(key);
+  const b64 = VOICE.clips[key], bin = atob(b64), a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  const buf = await new Promise((ok, no) => AC.decodeAudioData(a.buffer, ok, no));
+  VOICE.bufs.set(key, buf); return buf;
+}
+function voiceStop() { VOICE.gen++; VOICE.srcs.forEach(s => { try { s.stop(); } catch (e) {} }); VOICE.srcs = []; VOICE.endT = 0; VOICE.pending = 0; }
+// returns true if it will speak the sentence
+function sayClips(text, interrupt, onDone) {
+  if (!AC || !VOICE.clips) return false;
+  const plan = voicePlan(text);
+  if (!plan) { rec("speech", [Date.now(), "voice_missing", text]); return false; }
+  if (interrupt) { voiceStop(); try { speechSynthesis.cancel(); } catch (e) {} }
+  else if (VOICE.pending && VOICE.endT < AC.currentTime - 0.5) VOICE.pending = 0;   // a sentence whose end was never reported
+  const gen = VOICE.gen; VOICE.pending++;
+  SPEAKING = true; speakUntil = Math.max(speakUntil, Date.now()) + 1500 + text.length * 75;
+  rec("said", [Date.now(), text, (interrupt ? "interrupting" : "queued") + " clips"]);
+  if (AC.state !== "running") { try { AC.resume(); } catch (e) {} }
+  Promise.all(plan.filter(p => p.key).map(p => voiceBuf(p.key))).then(bufs => {
+    if (gen !== VOICE.gen) return;
+    // wait for any button sound to finish, then follow on from the sentence before
+    let t = Math.max(AC.currentTime + 0.03 + Math.max(0, ((S.sndBusyUntil || 0) - Date.now()) / 1000), VOICE.endT);
+    const t0 = t; let k = 0, last = null;
+    for (const p of plan) {
+      if (p.pause) { t += p.pause; continue; }
+      const s = AC.createBufferSource(), g = AC.createGain(); s.buffer = bufs[k++]; g.gain.value = 1.0;
+      s.connect(g).connect(AC.destination); s.start(t); VOICE.srcs.push(s); last = s; t += s.buffer.duration - 0.02;
+    }
+    VOICE.endT = t; speakUntil = Date.now() + (t - AC.currentTime) * 1000 + 1500;
+    setTimeout(() => { if (gen === VOICE.gen) rec("speech", [Date.now(), "start", text]); }, Math.max(0, (t0 - AC.currentTime) * 1000));
+    const finish = () => { if (gen !== VOICE.gen) return; rec("speech", [Date.now(), "end", text]);
+      VOICE.pending--; if (VOICE.pending <= 0) { VOICE.pending = 0; VOICE.srcs = []; SPEAKING = false; speechEndT = Date.now(); }
+      if (onDone) { const f = onDone; onDone = null; f(); } };
+    if (last) last.onended = finish; else finish();
+  }).catch(e => { rec("speech", [Date.now(), "voice_error " + e, text]); VOICE.pending--; if (VOICE.pending <= 0) { VOICE.pending = 0; SPEAKING = false; } });
+  return true;
 }
 
 // ================================================================ guiding
