@@ -1,0 +1,823 @@
+/* Waychain - guidance prototype.
+   Two screens: a map of door estimates, and the Waychain device (BACK, MAIN, NEXT).
+   Tracking fuses GPS, step detection, compass/gyro and the map (a particle filter: hundreds of guesses of
+   where you are, moved with every step, kept out of buildings, nudged by GPS, pulled onto corners).
+   Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
+"use strict";
+(() => {
+const BUILD = "device-1";
+const $ = id => document.getElementById(id);
+const STORE = "waychain-sessions-v1", PREFS = "waychain-prefs-v1";
+const prefs = Object.assign({ speech: "app", stride_scale: 1, stride_scale_n: 0 }, JSON.parse(localStorage.getItem(PREFS) || "{}"));
+// stride is never learnt from GPS or measured by the user any more: forget anything learnt that way
+delete prefs.auto_stride; delete prefs.auto_n; delete prefs.detector_ratio; prefs.stride_calibrated = false; prefs.stride = 0.70;
+const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify(prefs));
+savePrefs();
+let features = [], nextTick = 0, lastTickT = 0, speechEndT = 0, loop = null;
+function toast(msg) { const t = $("toast"); if (!t) return; t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 2500); }
+const S = { started: false, gps: null, heading: null, headAcc: null, steps: 0, lastStepT: 0, motionOK: false, wake: null,
+            perm: { orient: "not asked", motion: "not asked" } };
+
+// ---------------------------------------------------------------- geometry
+let GD = null, O = null, grid = new Map(), CELL = 25;
+fetch("guide_data.json", { cache: "no-cache" }).then(r => r.json()).then(d => {
+  GD = d; O = d.origin;
+  d.buildings.forEach((ring, i) => {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    ring.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
+    for (let gx = Math.floor(x0 / CELL); gx <= Math.floor(x1 / CELL); gx++) for (let gy = Math.floor(y0 / CELL); gy <= Math.floor(y1 / CELL); gy++) {
+      const k = gx + "," + gy; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i);
+    }
+  });
+});
+const ll2xy = (lat, lon) => [(lon - O.lon) * O.kx, (lat - O.lat) * O.ky];
+const xy2ll = (x, y) => [O.lat + y / O.ky, O.lon + x / O.kx];
+function inPoly(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) c = !c; } return c; }
+function inBuilding(x, y) { const l = grid.get(Math.floor(x / CELL) + "," + Math.floor(y / CELL)); if (!l) return false; for (const i of l) if (inPoly(x, y, GD.buildings[i])) return true; return false; }
+const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+const norm180 = a => ((a + 540) % 360) - 180;
+const bearing = (x0, y0, x1, y1) => (deg(Math.atan2(x1 - x0, y1 - y0)) + 360) % 360;
+function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+let AC = null;
+// A short silent sound file, played on a loop. On iPhone, a playing <audio> element switches the page into
+// "playback" mode (like a music app), so beeps and speech are heard even with the silent switch on.
+let silentEl = null;
+function silentWavUrl() {
+  const n = 4000, b = new ArrayBuffer(44 + n), v = new DataView(b), w = (o, s) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, "data"); v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
+}
+function unlockAudio() {
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}   // iOS 17+: ignore the silent switch
+  try { if (!silentEl) { silentEl = document.createElement("audio"); silentEl.src = silentWavUrl(); silentEl.loop = true; silentEl.setAttribute("playsinline", ""); silentEl.setAttribute("x-webkit-airplay", "deny"); }
+        const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {}
+  try { if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); AC.onstatechange = () => rec("snd", [Date.now(), "audio_state", 0, AC.state]); } AC.resume(); } catch (e) {}
+  try { if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}  // unlock speech inside the tap
+}
+let headX = null, headY = null;
+// Compass correction: phone compasses are often pulled 10-20 degrees off by steel shopfronts and the phone itself.
+// When you walk steadily along a pavement, your true direction is almost exactly along the street, so the
+// average difference between compass and street direction is the compass error. Learnt slowly; capped at 25 degrees.
+const CMP = { off: 0, n: 0 };
+function setHeading(h, acc) {
+  const t = Date.now();
+  // smooth on the circle (iOS already fuses the gyroscope into this compass heading)
+  const a = 0.25, x = Math.sin(rad(h)), y = Math.cos(rad(h));
+  headX = headX == null ? x : headX + a * (x - headX); headY = headY == null ? y : headY + a * (y - headY);
+  S.headRaw = (deg(Math.atan2(headX, headY)) + 360) % 360; S.headAcc = acc;
+  S.heading = S.headRaw;
+  if (t - (S.lastHeadRec || 0) > 200) { S.lastHeadRec = t; rec("hd", [t, Math.round(S.heading), acc == null ? null : Math.round(acc), Math.round(S.headRaw), S.tilt ? S.tilt[0] : null, S.tilt ? S.tilt[1] : null, S.alpha == null ? null : Math.round(S.alpha)]); }
+}
+function onOrient(e) { if (e.beta != null) S.tilt = [Math.round(e.beta), Math.round(e.gamma)]; if (e.alpha != null) S.alpha = e.alpha;
+  if (e.webkitCompassHeading != null && e.webkitCompassHeading >= 0) { S.lastOrientT = Date.now(); S.headSrc = "compass"; setHeading(e.webkitCompassHeading, e.webkitCompassAccuracy); } }
+const compassLive = () => S.lastOrientT && Date.now() - S.lastOrientT < 3000;
+const motionLive = () => S.lastMotionT && Date.now() - S.lastMotionT < 3000;
+function onOrientAbs(e) { if (e.alpha != null && e.webkitCompassHeading == null) setHeading((360 - e.alpha) % 360, null); }
+
+// step detector on the size of the acceleration (works in a hand or pocket)
+const SD = { g: 9.81, s: 0, up: true, peak: 0, valley: 0, avgPeak: 1.5, last: 0, accBuf: [] };
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
+  S.lastMotionT = Date.now();
+  S.motionOK = true;
+  const t = Date.now(), m = Math.hypot(a.x, a.y, a.z);
+  SD.g += 0.02 * (m - SD.g); SD.s += 0.25 * ((m - SD.g) - SD.s);
+  if (t - (SD.lastAccRec || 0) >= 40) { SD.lastAccRec = t; rec("acc", [t, Math.round(SD.s * 100) / 100, Math.round(a.x * 100) / 100, Math.round(a.y * 100) / 100, Math.round(a.z * 100) / 100]); }
+  const r = e.rotationRate; if (r && r.alpha != null && t - (SD.lastRotRec || 0) >= 40) { SD.lastRotRec = t; rec("rot", [t, Math.round(r.alpha), Math.round(r.beta), Math.round(r.gamma)]); }
+  const hyst = 0.25, thr = Math.max(0.6, 0.45 * SD.avgPeak);
+  if (SD.up) {
+    if (SD.s > SD.peak) SD.peak = SD.s;
+    if (SD.s < SD.peak - hyst) {
+      if (SD.peak > thr && t - SD.last > 280) { SD.avgPeak += 0.2 * (SD.peak - SD.avgPeak); SD.last = t; onStep(t); }
+      SD.up = false; SD.valley = SD.s;
+    }
+  } else {
+    if (SD.s < SD.valley) SD.valley = SD.s;
+    if (SD.s > SD.valley + hyst) { SD.up = true; SD.peak = SD.s; }
+  }
+}
+// ---------------------------------------------------------------- no-compass mode
+// GPS gives three things: position (often 5-15 m out near buildings), speed and direction of travel.
+// Speed and direction come from the Doppler shift of the satellite signals, which stays accurate (about
+// 0.2 m/s and 10-20 degrees when walking) even when the position is pulled off. So when the phone gives no
+// compass or step readings, we move the position guesses by GPS speed x time, in the GPS direction of travel,
+// snapped to the street you're walking along. Your start door or a corner gives the absolute position.
+function setVirtualHeading(h, src) {
+  S.headSrc = src; headX = null; headY = null;           // jump straight to it, no smoothing lag
+  setHeading(h, null);
+}
+function gpsMotion(g) {
+  const prev = S.prevGps; S.prevGps = g;
+  if (compassLive() && motionLive()) return;              // normal sensors are working: nothing to do
+  if (!prev || !PF.ready()) return;
+  const dt = (g.t - prev.t) / 1000; if (dt <= 0 || dt > 5) return;
+  const spd = g.spd != null && g.spd >= 0 ? g.spd : null;
+  if (spd == null || spd < 0.35) return;                  // standing still (or no speed reading)
+  let h = g.hdg != null && g.hdg >= 0 && !isNaN(g.hdg) ? g.hdg : null;
+  if (!compassLive()) {
+    if (h == null && S.heading != null) h = S.heading;   // keep the last known direction
+    if (h == null) return;
+    const e = PF.est(), s = streetNear(e.x, e.y, 25);
+    if (s) { let d = norm180(h - s.brg); const along = Math.abs(d) < 90 ? s.brg : (s.brg + 180) % 360; if (Math.abs(norm180(h - along)) < 35) h = along; }
+    setVirtualHeading(h, "GPS direction of travel");
+  } else h = S.heading;
+  if (!motionLive()) {
+    const len = spd * dt; rec("gmove", [g.t, +len.toFixed(2), Math.round(h)]);
+    PF.step(h, len); stepHeads.push(h); if (stepHeads.length > 12) stepHeads.shift();
+  }
+}
+// ---------------------------------------------------------------- particle filter
+const N = 300;
+// ---------------------------------------------------------------- automatic corner fix
+// Building corners are fixed, known points. When the compass and steps show you walked straight, turned
+// about a right angle and walked straight again, and the map has a building corner near where the app thinks
+// you are that turns the same way, you must have just gone round that corner: pull the position onto it.
+let CORNERS = null;
+function buildCorners() {
+  CORNERS = [];
+  const open = (x, y) => !inBuilding(x, y);
+  for (const ring of GD.buildings) {
+    const n = ring.length - (ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      const V = ring[i], A = ring[(i - 1 + n) % n], B = ring[(i + 1) % n];
+      const l1 = Math.hypot(A[0] - V[0], A[1] - V[1]), l2 = Math.hypot(B[0] - V[0], B[1] - V[1]);
+      if (l1 < 3 || l2 < 3) continue;                                  // ignore little notches
+      const u1 = [(A[0] - V[0]) / l1, (A[1] - V[1]) / l1], u2 = [(B[0] - V[0]) / l2, (B[1] - V[1]) / l2];
+      const ang = deg(Math.acos(Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]))));
+      if (ang < 60 || ang > 120) continue;                             // roughly square corners only
+      let bx = -(u1[0] + u2[0]), by = -(u1[1] + u2[1]); const bl = Math.hypot(bx, by) || 1; bx /= bl; by /= bl;
+      const P = [V[0] + bx * 1.5, V[1] + by * 1.5];                    // where you stand going round it
+      if (!open(P[0], P[1]) || !open(V[0] + bx * 0.5, V[1] + by * 0.5)) continue;   // inside corner / joined to next building
+      // both walls of the corner must face open ground (a street corner, not a wall shared with the next shop)
+      const q1 = [V[0] + u1[0] * 2.5 + bx * 1.2, V[1] + u1[1] * 2.5 + by * 1.2], q2 = [V[0] + u2[0] * 2.5 + bx * 1.2, V[1] + u2[1] * 2.5 + by * 1.2];
+      const f1 = [V[0] + u1[0] * 2.5 - u2[0] * 1.2, V[1] + u1[1] * 2.5 - u2[1] * 1.2], f2 = [V[0] + u2[0] * 2.5 - u1[0] * 1.2, V[1] + u2[1] * 2.5 - u1[1] * 1.2];
+      if (!open(f1[0], f1[1]) || !open(f2[0], f2[1]) || !open(q1[0], q1[1]) || !open(q2[0], q2[1])) continue;
+      // walking round it you go either "towards V along wall 1, then away along wall 2" or the reverse
+      CORNERS.push({ x: P[0], y: P[1], vx: V[0], vy: V[1], inA: bearing(0, 0, -u1[0], -u1[1]), outA: bearing(0, 0, u2[0], u2[1]), inB: bearing(0, 0, -u2[0], -u2[1]), outB: bearing(0, 0, u1[0], u1[1]) });
+    }
+  }
+}
+const stepLog = [], CORNER_LOG = [];   // per step: heading used, and where the app thought you were
+function circMean(a) { let s = 0, c2 = 0; for (const v of a) { s += Math.sin(rad(v)); c2 += Math.cos(rad(v)); } return (deg(Math.atan2(s, c2)) + 360) % 360; }
+function cornerCheck() {
+  if (!PF.ready()) return;
+  const e = PF.est(); stepLog.push({ h: S.heading, x: e.x, y: e.y, n: S.steps }); if (stepLog.length > 16) stepLog.shift();
+  if (stepLog.length < 9 || S.steps - (PF.lastTurnStep || -99) < 8) return;
+  const L = stepLog.length, before = stepLog.slice(L - 9, L - 5).map(s => s.h), after = stepLog.slice(L - 3).map(s => s.h);
+  const spread = a => { const m = circMean(a); return Math.max(...a.map(v => Math.abs(norm180(v - m)))); };
+  if (spread(before) > 25 || spread(after) > 25) return;                     // must be straight walking before and after
+  const hb = circMean(before), ha = circMean(after), turn = norm180(ha - hb);
+  if (Math.abs(turn) < 50 || Math.abs(turn) > 130) return;                   // a corner, not a wobble or a U-turn
+  PF.lastTurnStep = S.steps;
+  if (!CORNERS) buildCorners();
+  const fitLine = pts => { const mx = pts.reduce((s, p) => s + p.x, 0) / pts.length, my = pts.reduce((s, p) => s + p.y, 0) / pts.length; return { mx, my }; };
+  const b0 = fitLine(stepLog.slice(L - 9, L - 5)), a0 = fitLine(stepLog.slice(L - 3));
+  // lines: through b0 with direction hb, through a0 with direction ha; solve b0 + s*db = a0 + t*da
+  const db = [Math.sin(rad(hb)), Math.cos(rad(hb))], da = [Math.sin(rad(ha)), Math.cos(rad(ha))], den = db[0] * da[1] - db[1] * da[0];
+  let at;
+  if (Math.abs(den) < 0.3) at = stepLog[L - 4];
+  else { const rx = a0.mx - b0.mx, ry = a0.my - b0.my, s = (rx * da[1] - ry * da[0]) / den; at = { x: b0.mx + s * db[0], y: b0.my + s * db[1] }; }
+  const R = Math.max(6, Math.min(12, 2.5 * e.sd));
+  const near = [];
+  for (const k of CORNERS) {
+    const d = Math.hypot(k.x - at.x, k.y - at.y); if (d > R) continue;
+    const okA = Math.abs(norm180(hb - k.inA)) < 35 && Math.abs(norm180(ha - k.outA)) < 35, okB = Math.abs(norm180(hb - k.inB)) < 35 && Math.abs(norm180(ha - k.outB)) < 35;
+    if (okA || okB) near.push({ k, d });
+  }
+  near.sort((a, b) => a.d - b.d);
+  const info = { turn: Math.round(turn), est: [+at.x.toFixed(2), +at.y.toFixed(2)], sd: +e.sd.toFixed(2), candidates: near.length };
+  if (!near.length) { logEv("turn_no_corner", info); CORNER_LOG.push(Object.assign({ result: "no corner" }, info)); return; }
+  const best = near[0];
+  if (near.length > 1 && Math.hypot(near[1].k.x - best.k.x, near[1].k.y - best.k.y) > 3 && near[1].d < best.d + 3) { logEv("turn_ambiguous_corner", info); CORNER_LOG.push(Object.assign({ result: "ambiguous" }, info)); return; }
+  // where you should be now = the corner + how far you've walked since turning
+  const tx = best.k.x + (e.x - at.x), ty = best.k.y + (e.y - at.y), sd = 1.8;
+  let tot = 0; const g = PF.P.map(p => { const v = p.w * Math.exp(-0.5 * ((p.x - tx) ** 2 + (p.y - ty) ** 2) / (sd * sd)); tot += v; return v; });
+  if (tot > 1e-6) PF.P.forEach((p, i) => p.w = g[i] + 1e-12);
+  else { const dx = tx - e.x, dy = ty - e.y; PF.P.forEach(p => { p.x += dx + gauss() * 0.8; p.y += dy + gauss() * 0.8; }); }   // estimate was too far off: move it
+  PF.norm(); PF.resample && PF.resample();
+  const e2 = PF.est(); PF.lastReset = { t: Date.now(), why: "corner" }; PF.stepsSinceReset = 0; PF.U = [0, 0]; PF.Dused = [0, 0];
+  CORNER_LOG.push(Object.assign({ result: "fixed", corner_pt: [+best.k.x.toFixed(1), +best.k.y.toFixed(1)] }, info));
+  logEv("corner_fix", Object.assign(info, { corner: [+best.k.vx.toFixed(2), +best.k.vy.toFixed(2)], moved_m: +Math.hypot(e2.x - e.x, e2.y - e.y).toFixed(2), how: tot > 1e-6 ? "reweight" : "shift" }));
+  stepLog.length = 0;
+}
+
+const PF = {
+  P: null, stepsSinceReset: 0, lastReset: null, lastGpsUse: 0,
+  init(x, y, sd, why, biasSd = 0) {
+    // biasSd > 0 when we start from a known place (a door): then the GPS offset can be learnt from the walk
+    stepLog.length = 0; this.lastTurnStep = -99;
+    this.P = [];
+    for (let i = 0; i < N; i++) {
+      let px, py, k = 0;
+      do { px = x + gauss() * sd; py = y + gauss() * sd; k++; } while (inBuilding(px, py) && k < 20);
+      this.P.push({ x: px, y: py, hb: gauss() * 8, s: 1 + gauss() * 0.12, bx: gauss() * biasSd, by: gauss() * biasSd, w: 1 / N });
+    }
+    this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0]; this.lastReset = { t: Date.now(), why }; logEv("reset", why);
+  },
+  ready() { return !!this.P; },
+  gps(g) {
+    if (g.acc > 40) return;
+    const [x, y] = ll2xy(g.lat, g.lon);
+    if (!this.P) { this.init(x, y, Math.max(g.acc, 10), "first_gps"); return; }
+    if (g.t - this.lastGpsUse < 2500) return;  // GPS errors are correlated; don't let repeated fixes overwhelm the steps
+    this.lastGpsUse = g.t;
+    // each guess carries its own idea of the GPS offset (GPS on a high street is often 10 m out in the same direction for minutes)
+    const sd = Math.max(g.acc, 5);
+    this.P.forEach(p => { p.bx += gauss() * 0.4; p.by += gauss() * 0.4;
+      const d2 = (p.x + p.bx - x) ** 2 + (p.y + p.by - y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) ** 0.5 + 1e-6; });
+    this.norm();
+  },
+  step(h, len) {
+    if (!this.P) return;
+    this.stepsSinceReset += len == null ? 1 : len / strideNow();
+    if (len == null) { const s0 = strideNow(), ux = Math.sin(rad(h)), uy = Math.cos(rad(h));
+      this.U[0] += ux; this.U[1] += uy; this.Dused[0] += s0 * ux; this.Dused[1] += s0 * uy; }
+    for (const p of this.P) {
+      const hh = rad(h + p.hb + gauss() * 4), L = len == null ? strideNow() * p.s * (1 + gauss() * 0.06) : len * (1 + gauss() * 0.08);
+      p.x += L * Math.sin(hh); p.y += L * Math.cos(hh);
+      if (inBuilding(p.x, p.y)) p.w *= 0.02;
+    }
+    // pavement rule: while guiding to a door and walking on its side of the street, stay within ~6 m of the shopfront
+    if (G.active && G.door) {
+      const d = G.door, o = d.info.out, f = d.info.fdir, m = this.est();
+      const mOut = (m.x - d.x) * o[0] + (m.y - d.y) * o[1], mAl = (m.x - d.x) * f[0] + (m.y - d.y) * f[1];
+      if (mOut < 12 && Math.abs(mAl) < 80) for (const p of this.P) {
+        const out = (p.x - d.x) * o[0] + (p.y - d.y) * o[1]; if (out > 6) p.w *= Math.exp(-0.5 * ((out - 6) / 2) ** 2) + 1e-4; }
+    }
+    this.norm(); const e = this.est();
+    rec("est", [Date.now(), +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]);
+  },
+  snapJunction(maxD, sd, why, aheadOnly) {
+    if (!this.P || !GD) return false;
+    const e = this.est();
+    let best = null, bd = 1e9;
+    for (const j of GD.junctions) {
+      const d = Math.hypot(j.x - e.x, j.y - e.y);
+      if (aheadOnly && S.heading != null && Math.abs(norm180(bearing(e.x, e.y, j.x, j.y) - S.heading)) > 100 && d > 6) continue;
+      if (d < bd) { bd = d; best = j; }
+    }
+    if (!best || bd > maxD) { logEv("junction_not_found", why); return false; }
+    this.P.forEach(p => { const d2 = (p.x - best.x) ** 2 + (p.y - best.y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) + 1e-9;
+      if (Math.abs(p.bx) + Math.abs(p.by) < 0.01) { p.bx = gauss() * 8; p.by = gauss() * 8; } });
+    this.norm(); this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0]; this.lastReset = { t: Date.now(), why: why + ": " + best.names.join(" / ") };
+    logEv("junction_reset", this.lastReset.why + ` (moved ${bd.toFixed(1)} m)`);
+    return true;
+  },
+  norm() {
+    let s = 0; for (const p of this.P) s += p.w;
+    if (!(s > 1e-12)) { const g = S.gps; if (g) { const [x, y] = ll2xy(g.lat, g.lon); this.init(x, y, Math.max(g.acc, 10), "lost_reinit_from_gps"); } return; }
+    let n2 = 0; for (const p of this.P) { p.w /= s; n2 += p.w * p.w; }
+    if (1 / n2 < N / 2) this.resample();
+  },
+  resample() {
+    const out = [], step = 1 / N; let u = Math.random() * step, c = this.P[0].w, i = 0;
+    for (let m = 0; m < N; m++) { while (u > c && i < N - 1) { i++; c += this.P[i].w; } const p = this.P[i];
+      out.push({ x: p.x + gauss() * 0.3, y: p.y + gauss() * 0.3, hb: p.hb + gauss() * 1, s: p.s + gauss() * 0.01, bx: p.bx + gauss() * 0.2, by: p.by + gauss() * 0.2, w: 1 / N }); u += step; }
+    this.P = out;
+  },
+  // the stride estimate improved: re-measure every step since the last door/corner with the new stride
+  retro() {
+    if (!this.P || !this.U) return;
+    const s = strideNow(), dx = s * this.U[0] - this.Dused[0], dy = s * this.U[1] - this.Dused[1];
+    if (Math.hypot(dx, dy) < 0.05) return;
+    for (const p of this.P) { p.x += p.s * dx; p.y += p.s * dy; if (inBuilding(p.x, p.y)) p.w *= 0.05; }
+    this.Dused = [s * this.U[0], s * this.U[1]]; this.norm();
+  },
+  est() {
+    let x = 0, y = 0; for (const p of this.P) { x += p.w * p.x; y += p.w * p.y; }
+    let v = 0, bx = 0, by = 0; for (const p of this.P) { v += p.w * ((p.x - x) ** 2 + (p.y - y) ** 2); bx += p.w * (p.bx || 0); by += p.w * (p.by || 0); }
+    return { x, y, sd: Math.sqrt(v), gps_bias: [bx, by] };
+  }
+};
+
+// ---------------------------------------------------------------- audio
+// Restart the tone engine only when nothing is being spoken (never touch the silent audio track here:
+// starting it while speech plays cuts the speech off on iPhone).
+function wakeAudio() { if (SPEAKING) return; try { if (AC && AC.state !== "running") AC.resume(); } catch (e) {} }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(wakeAudio, 300); });
+function beep(f, dur, vol = 0.25, when = 0, type = "sine", what = "beep") {
+  if (!AC) { rec("snd", [Date.now(), what, Math.round(f), "no_audio"]); return; }
+  rec("snd", [Math.round(Date.now() + when * 1000), what, Math.round(f), AC.state]);
+  if (AC.state !== "running") { wakeAudio(); S.audioHiccups = (S.audioHiccups || 0) + 1; }
+  const t0 = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
+  o.frequency.value = f; o.type = type; g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.005); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  o.connect(g).connect(AC.destination); o.start(t0); o.stop(t0 + dur + 0.02);
+}
+function chime() { beep(660, 0.25, 0.3, 0, "sine", "chime"); beep(880, 0.25, 0.3, 0.18, "sine", "chime"); beep(1320, 0.5, 0.3, 0.36, "sine", "chime"); }
+let voice = null;
+function pickVoice() { const v = speechSynthesis.getVoices(); voice = v.find(x => x.lang === "en-GB") || v.find(x => x.lang && x.lang.startsWith("en")) || null; }
+if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function fixUnits(t) { return t.replace(/\b1 metres\b/g, "1 metre"); }
+let SPEAKING = false, speakUntil = 0; const UTTS = [];   // keep utterances referenced (iOS drops onend otherwise)
+function speechDone() { if (speechSynthesis.speaking || speechSynthesis.pending) return; if (SPEAKING) rec("speech", [Date.now(), "all_done"]); SPEAKING = false; speechEndT = Date.now(); setTimeout(() => { wakeAudio(); nextTick = 0; }, 250); }
+setInterval(() => { if (SPEAKING && Date.now() > speakUntil && !speechSynthesis.speaking) speechDone(); }, 500);   // safety net if iOS never reports the end
+function say(text, interrupt = true, onDone) {
+  text = fixUnits(text);
+  if (prefs.speech === "voiceover") {     // VoiceOver reads it, so the two voices don't talk over each other
+    const L = $("gLive"); L.textContent = ""; setTimeout(() => { L.textContent = text; }, 60);
+    rec("said", [Date.now(), text, "voiceover"]); return;
+  }
+  if (!("speechSynthesis" in window)) return;
+  if (interrupt) speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); if (voice) u.voice = voice; u.lang = "en-GB"; u.rate = 1.05;
+  u.onstart = () => rec("speech", [Date.now(), "start", text]);
+  u.onend = u.onerror = ev => { rec("speech", [Date.now(), ev && ev.type === "error" ? "error " + (ev.error || "") : "end", text]);
+    UTTS.splice(UTTS.indexOf(u), 1); speechDone(); if (onDone) { const f = onDone; onDone = null; f(); } };
+  if (onDone) setTimeout(() => { if (onDone) { const f = onDone; onDone = null; f(); } }, 1500 + text.length * 75);   // if iOS never reports the end
+  SPEAKING = true; speakUntil = Math.max(speakUntil, Date.now()) + 1500 + text.length * 75; UTTS.push(u);
+  speechSynthesis.speak(u); rec("said", [Date.now(), text, interrupt ? "interrupting" : "queued"]);
+}
+
+// ---------------------------------------------------------------- sessions (private, on this phone)
+let SES = null, G = { active: false };
+// Sessions are kept in IndexedDB (room for hundreds of MB of sensor data), with a copy in memory so that
+// Export can run instantly inside your tap (iPhone's Share sheet needs that).
+let ALL = [], DB = null;
+const idbReady = new Promise(res => {
+  try {
+    const rq = indexedDB.open("waychain", 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore("sessions", { keyPath: "id" });
+    rq.onsuccess = () => { DB = rq.result; const g = DB.transaction("sessions").objectStore("sessions").getAll();
+      g.onsuccess = () => { const have = new Set(ALL.map(s => s.id)); g.result.forEach(s => { if (!have.has(s.id)) ALL.push(s); });
+        try { const old = JSON.parse(localStorage.getItem(STORE) || "null");      // move older sessions across
+              if (old && old.sessions) { old.sessions.forEach(s => { if (!ALL.some(x => x.id === s.id)) { ALL.push(s); idbPut(s); } }); localStorage.removeItem(STORE); } } catch (e) {}
+        res(true); };
+      g.onerror = () => res(false); };
+    rq.onerror = () => res(false);
+  } catch (e) { res(false); }
+});
+function idbPut(s) { if (!DB) return; const st = () => DB.transaction("sessions", "readwrite").objectStore("sessions");
+  try { st().put(s); } catch (e) { try { st().put(JSON.parse(JSON.stringify(s))); } catch (e2) { toast2("Could not save: please export sessions"); } } }
+function loadAll() { return { sessions: ALL }; }
+function newSession() {
+  SES = { id: "s" + Date.now(), started: new Date().toISOString(), app: "waychain-device", version: 2, build: BUILD, ua: navigator.userAgent,
+          stride_m: prefs.stride, stride_calibrated: prefs.stride_calibrated, attempts: [], at_door: [], calibrations: [], free: { gps: [], step: [], hd: [], est: [], acc: [], rot: [], ev: [] } };
+  persist();
+}
+function persist() {
+  if (!SES) return;
+  if (G.active && G.att) SES.live_attempt = Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door, in_progress: true, saved_at: new Date().toISOString() });
+  else delete SES.live_attempt;
+  const i = ALL.findIndex(s => s.id === SES.id);
+  if (i >= 0) ALL[i] = SES; else ALL.push(SES);
+  if (DB) idbPut(SES); else idbReady.then(() => idbPut(SES));
+}
+setInterval(persist, 10000);
+window.addEventListener("pagehide", persist);
+document.addEventListener("visibilitychange", () => { if (document.hidden) persist(); });   // iPhone: switching app / locking
+function cur() { return G.active && G.att ? G.att.log : (SES ? SES.free : null); }
+function rec(kind, v) { const L = cur(); if (!L) return; (L[kind] = L[kind] || []).push(v);
+  // keep the between-attempt log from growing without limit
+  if (!G.active && L[kind].length > 150000) L[kind].splice(0, L[kind].length - 150000); }
+function logEv(type, detail) { rec("ev", [Date.now(), type, detail]); }
+function toast2(m) { if (typeof toast === "function") toast(m); }
+
+function snapshot(door, why) {
+  const e = PF.ready() ? PF.est() : null, g = S.gps;
+  const s = { t: new Date().toISOString(), why, door_id: door.id, door_osm_id: door.osm_id, door_name: door.name,
+    door_map_lat: door.lat, door_map_lon: door.lon,
+    gps: g ? { lat: +g.lat.toFixed(7), lon: +g.lon.toFixed(7), acc_m: Math.round(g.acc * 10) / 10, age_s: Math.round((Date.now() - g.t) / 100) / 10 } : null,
+    heading_deg: S.heading == null ? null : Math.round(S.heading), compass_acc_deg: S.headAcc,
+    steps_since_reset: PF.stepsSinceReset, metres_since_reset: +(PF.stepsSinceReset * strideNow()).toFixed(1), last_reset: PF.lastReset,
+    fused: e ? (() => { const [la, lo] = xy2ll(e.x, e.y); return { lat: +la.toFixed(7), lon: +lo.toFixed(7), spread_m: +e.sd.toFixed(1) }; })() : null,
+    fused_to_map_door_m: e ? +Math.hypot(e.x - door.x, e.y - door.y).toFixed(1) : null, stride_m: +strideNow().toFixed(3), stride_source: strideSource(),
+    compass_raw_deg: S.headRaw == null ? null : Math.round(S.headRaw), compass_correction_deg: 0, compass_street_diff_logged: +CMP.off.toFixed(1),
+    facing: facingCheck(door, e) };
+  SES.at_door.push(s); if (G.active && G.att) G.att.at_door.push(s); persist();
+  return s;
+}
+
+const CARD = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+const CARD_S = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+const cardOf = h => CARD[Math.round(h / 45) % 8];
+let segGrid = null;
+function buildSegGrid() {
+  segGrid = new Map();
+  GD.streets.forEach(s => { for (let i = 1; i < s.pts.length; i++) {
+    const [x0, y0] = s.pts[i - 1], [x1, y1] = s.pts[i], seg = { x0, y0, x1, y1, name: s.name, kind: s.kind };
+    for (let gx = Math.floor(Math.min(x0, x1) / CELL); gx <= Math.floor(Math.max(x0, x1) / CELL); gx++)
+      for (let gy = Math.floor(Math.min(y0, y1) / CELL); gy <= Math.floor(Math.max(y0, y1) / CELL); gy++) {
+        const k = gx + "," + gy; if (!segGrid.has(k)) segGrid.set(k, []); segGrid.get(k).push(seg); } } });
+}
+function streetNear(x, y, maxD = 20, namedOnly = false) {
+  if (!GD) return null; if (!segGrid) buildSegGrid();
+  let best = null, bd = maxD;
+  for (let gx = Math.floor((x - maxD) / CELL); gx <= Math.floor((x + maxD) / CELL); gx++)
+    for (let gy = Math.floor((y - maxD) / CELL); gy <= Math.floor((y + maxD) / CELL); gy++) for (const s of segGrid.get(gx + "," + gy) || []) {
+      if (namedOnly && (s.name === "footway" || s.name === s.kind)) continue;
+      const vx = s.x1 - s.x0, vy = s.y1 - s.y0, L2 = vx * vx + vy * vy || 1, t = Math.max(0, Math.min(1, ((x - s.x0) * vx + (y - s.y0) * vy) / L2));
+      const d = Math.hypot(x - s.x0 - t * vx, y - s.y0 - t * vy); if (d < bd) { bd = d; best = Object.assign({ d, brg: bearing(s.x0, s.y0, s.x1, s.y1) }, s); } }
+  return best;
+}
+function learnCompass() {
+  if (!PF.ready() || S.headRaw == null || stepHeads.length < 6) return;
+  const last = stepHeads.slice(-6); if (Math.max(...last.map(v => Math.abs(norm180(v - last[5])))) > 12) return;  // only steady straight walking
+  const e = PF.est(); if (e.sd > 8) return;
+  const s = streetNear(e.x, e.y, 15); if (!s) return;
+  let diff = norm180(S.headRaw - s.brg); if (Math.abs(diff) > 90) diff = norm180(diff - 180);
+  if (Math.abs(diff) > 25) return;   // probably crossing or turning, not walking along it
+  CMP.off += (CMP.n < 8 ? 0.25 : 0.05) * (diff - CMP.off); CMP.off = Math.max(-25, Math.min(25, CMP.off)); CMP.n++;
+  if (CMP.n % 10 === 0) logEv("compass_correction", CMP.off.toFixed(1) + " deg from " + CMP.n + " steps along " + s.name);
+}
+// At a door you should be facing the shopfront: its inward direction is the opposite of the "out" arrow.
+function facingCheck(door, e) {
+  if (S.heading == null || !door.info) return null;
+  const o = door.info.out, inward = bearing(0, 0, -o[0], -o[1]), err = norm180(S.heading - inward);
+  const r = { heading_deg: Math.round(S.heading), shopfront_faces_deg: Math.round((inward + 180) % 360), off_by_deg: Math.round(err),
+              verdict: Math.abs(err) <= 40 ? "facing this shopfront" : Math.abs(err) <= 120 ? "facing a different wall (door may be round the corner or on a side wall)" : "back to the shopfront" };
+  if (e && Math.abs(err) <= 40) {   // where the line you're facing meets the shopfront
+    const [a, b] = door.info.frontage, hx = Math.sin(rad(S.heading)), hy = Math.cos(rad(S.heading)), fx = b[0] - a[0], fy = b[1] - a[1];
+    const den = hx * fy - hy * fx;
+    if (Math.abs(den) > 1e-6) { const t = ((a[0] - e.x) * fy - (a[1] - e.y) * fx) / den;
+      if (t > -1 && t < 15) { const px = e.x + t * hx, py = e.y + t * hy, f = door.info.fdir;
+        r.facing_hits_shopfront_at_along_m = +((px - door.x) * f[0] + (py - door.y) * f[1]).toFixed(2); r.distance_to_shopfront_m = +t.toFixed(1); } }
+  }
+  if (e) { r.fused_along_m = +((e.x - door.x) * door.info.fdir[0] + (e.y - door.y) * door.info.fdir[1]).toFixed(2);
+           r.fused_out_m = +((e.x - door.x) * door.info.out[0] + (e.y - door.y) * door.info.out[1]).toFixed(2); }
+  return r;
+}
+
+// ================================================================ stride (no calibration, never from GPS)
+// Average adult stride, adjusted for walking pace: quicker steps are usually longer
+// (stride ~ 0.36 + 0.19 x steps per second, a common published fit). The only thing ever learnt is a small
+// overall scale, and only from reliable evidence: the known distance between two surveyed doors you confirmed
+// with I'M AT THE DOOR, walked fairly straight with no other position fix in between.
+const stepHeads = [], stepTimes = [];
+function cadence() {
+  const now = Date.now(), r = stepTimes.filter(t => now - t < 6000);
+  if (r.length < 5 || now - r[r.length - 1] > 1500) return null;
+  const c = (r.length - 1) / ((r[r.length - 1] - r[0]) / 1000);
+  return c > 1.0 && c < 3.0 ? c : null;
+}
+function strideNow() { const cad = cadence(), pace = cad ? Math.max(0.5, Math.min(0.9, 0.36 + 0.19 * cad)) : 0.70; return pace * (prefs.stride_scale || 1); }
+const strideSource = () => "average, adjusted for walking pace" + (prefs.stride_scale_n ? `, scaled x${(prefs.stride_scale || 1).toFixed(2)} from ${prefs.stride_scale_n} door-to-door walk${prefs.stride_scale_n > 1 ? "s" : ""}` : "");
+function onGps(p) {
+  const t = Date.now(), c = p.coords;
+  S.gps = { t, lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, hdg: c.heading };
+  rec("gps", [t, +c.latitude.toFixed(7), +c.longitude.toFixed(7), Math.round(c.accuracy * 10) / 10, c.speed == null ? null : +c.speed.toFixed(2), c.heading == null ? null : Math.round(c.heading)]);
+  if (GD) { gpsMotion(S.gps); PF.gps(S.gps); }
+}
+function onStep(t) {
+  S.steps++; rec("step", t); stepTimes.push(t); if (stepTimes.length > 30) stepTimes.shift();
+  if (S.heading == null || !GD) return;
+  PF.step(S.heading);
+  stepHeads.push(S.heading); if (stepHeads.length > 12) stepHeads.shift();
+  learnCompass(); cornerCheck();
+}
+
+// ================================================================ sensors and sound start (first tap)
+function startSensors() {
+  if (S.starting) { unlockAudio(); return S.starting; }
+  // iPhone only shows the Motion & Orientation pop-up if we ask in the very same instant as the tap: ask FIRST.
+  const ask = (E, k) => (typeof E !== "undefined" && typeof E.requestPermission === "function")
+    ? E.requestPermission().then(r => { S.perm[k] = r; }, err => { S.perm[k] = "error: " + (err && err.message || err); })
+    : Promise.resolve(S.perm[k] = "not needed");
+  const pO = ask(window.DeviceOrientationEvent, "orient");
+  unlockAudio();
+  S.starting = pO.then(() => ask(window.DeviceMotionEvent, "motion")).then(afterPermission, afterPermission);
+  return S.starting;
+}
+function afterPermission() {
+  if (!S.started) {
+    window.addEventListener("devicemotion", onMotion);
+    window.addEventListener("deviceorientation", onOrient);
+    window.addEventListener("deviceorientationabsolute", onOrientAbs);
+    S.started = true; S.startT = Date.now();
+  }
+  logEv("permissions", JSON.stringify(S.perm));
+  if (!S.silentReminded) { S.silentReminded = true; setTimeout(() => say("If you can't hear ticks, turn off silent mode and turn the volume up.", false), 400); }
+}
+// first tap anywhere unlocks sound and asks for compass and motion
+document.addEventListener("click", function firstTap() { document.removeEventListener("click", firstTap, true); startSensors(); }, true);
+async function keepAwake() { try { if ("wakeLock" in navigator && !(S.wake && !S.wake.released)) S.wake = await navigator.wakeLock.request("screen"); } catch (e) {} }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (G.active) keepAwake(); } else if (G.active) logEv("page_hidden", ""); });
+if ("geolocation" in navigator) navigator.geolocation.watchPosition(onGps, e => { logEv("gps_error", e.code); if (e.code === 1) toast("Location is off for this site: Settings › Privacy › Location Services › Safari Websites"); },
+  { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+idbReady.then(() => { if (!SES) newSession(); });
+
+// ================================================================ doors
+function doorsList() {
+  if (!GD) return [];
+  return features.filter(f => GD.doors[f.properties.id]).map(f => {
+    const p = f.properties, d = GD.doors[p.id];
+    return { id: p.id, osm_id: p.osm_id, name: p.name, x: d.x, y: d.y, info: d, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0],
+             method: p.method, confidence: p.confidence, colour: p.confidence_colour, status: p.status, street: p.street, building_type: p.building_type };
+  });
+}
+function whereAmI() {
+  if (PF.ready()) { const e = PF.est(); return { x: e.x, y: e.y, sd: e.sd }; }
+  if (S.gps && O) { const [x, y] = ll2xy(S.gps.lat, S.gps.lon); return { x, y, sd: S.gps.acc }; }
+  return null;
+}
+function nearest(n) {
+  const me = whereAmI(); if (!me) return [];
+  return doorsList().map(d => Object.assign(d, { dist: Math.hypot(d.x - me.x, d.y - me.y) })).sort((a, b) => a.dist - b.dist).slice(0, n);
+}
+const distTo = d => { const me = whereAmI(); return me ? Math.hypot(d.x - me.x, d.y - me.y) : null; };
+function alongOf(d, e) { const f = d.info.fdir; return (e.x - d.x) * f[0] + (e.y - d.y) * f[1]; }
+function sideOf(d, e) { const o = d.info.out; return (e.x - d.x) * o[0] + (e.y - d.y) * o[1]; }
+function clockOf(rb) { const h = Math.round(((rb % 360) + 360) % 360 / 30) % 12; return h === 0 ? 12 : h; }
+// where to aim: the pavement 1.5 m in front of the door; in the last 2 m, the door itself
+function route(d, e) {
+  const dist = Math.hypot(d.x - e.x, d.y - e.y), o = d.info.out;
+  const ax = dist > 2 ? d.x + o[0] * 1.5 : d.x, ay = dist > 2 ? d.y + o[1] * 1.5 : d.y;
+  return { mode: "direct", brg: bearing(e.x, e.y, ax, ay), dist };
+}
+// Pitch: facing the way to walk = 1760 Hz, facing away = 220 Hz (three octaves), smooth, most change near ahead.
+function pitchFor(rb) { const t = Math.pow(Math.min(180, Math.abs(rb)) / 180, 0.7); return 1760 * Math.pow(220 / 1760, t); }
+// Tick speed: a step quicker every 2 m over the last 30 m (0.48 s apart at 30 m+, 0.12 s under 2 m).
+function tickGap(dist) { const band = Math.max(0, Math.min(15, Math.floor(dist / 2))); return Math.round(120 * Math.pow(480 / 120, band / 15)); }
+// words for where something is, relative to the way you face
+function sideWords(rb) { const a = Math.abs(rb), s = rb < 0 ? "left" : "right";
+  if (a < 20) return "straight ahead"; if (a < 70) return "ahead on your " + s; if (a < 110) return "on your " + s; return "behind you, on your " + s; }
+function steerWords(rb) { const a = Math.abs(rb), s = rb < 0 ? "left" : "right";
+  if (a < 15) return "straight ahead"; if (a < 45) return "slightly " + s; if (a < 110) return "to your " + s; return "behind you"; }
+function whereWords(me, d) {   // "ahead on your left" with a compass; "to the north-east" without
+  const b = bearing(me.x, me.y, d.x, d.y);
+  return S.heading == null || !compassLive() ? "to the " + cardOf(b) : sideWords(norm180(b - S.heading));
+}
+
+// ================================================================ guiding
+function startGuide(d) {
+  const e = PF.ready() ? PF.est() : null;
+  G = { active: true, door: d, t0: Date.now(), lastBand: null, arrived: false, introDone: false, minDist: Infinity,
+        att: { log: { gps: [], step: [], hd: [], est: [], acc: [], rot: [], ev: [], said: [] }, at_door: [] } };
+  G.att.meta = { id: "a" + Date.now(), started: new Date().toISOString(), build: BUILD,
+    door: { id: d.id, osm_id: d.osm_id, name: d.name, lat: d.lat, lon: d.lon, method: d.method, confidence: d.confidence, status: d.status, building_type: d.building_type, frontage: d.info.frontage, out: d.info.out },
+    start: { est: e ? { x: +e.x.toFixed(2), y: +e.y.toFixed(2), sd: +e.sd.toFixed(2) } : null, gps: S.gps ? { lat: S.gps.lat, lon: S.gps.lon, acc: S.gps.acc } : null,
+             last_reset: PF.lastReset, steps_since_reset: PF.stepsSinceReset, cold_start: !(PF.lastReset && /^at_door/.test(PF.lastReset.why)) },
+    stride_m: +strideNow().toFixed(3), stride_source: strideSource(), origin: O };
+  logEv("guide_start", d.name); keepAwake();
+  nextTick = 0; lastTickT = Date.now();
+  say(`Guiding to ${d.name}.` + (PF.ready() ? "" : " Finding your position."), true);
+  clearInterval(loop); loop = setInterval(tickLoop, 100);
+}
+function intro() {
+  const d = G.door, e = PF.est();
+  say(`${Math.round(Math.hypot(d.x - e.x, d.y - e.y))} metres, ${whereWords(e, d)}.`, false);
+}
+function spokenUpdate() {
+  if (!PF.ready()) { say(`${G.door.name}. Still finding your position.`); return; }
+  const d = G.door, e = PF.est(), R = route(d, e);
+  say(`${d.name}, ${Math.round(R.dist)} metres` + (S.heading == null ? "" : ", " + steerWords(norm180(R.brg - S.heading))) + ".");
+  rec("hint", [Date.now(), +R.dist.toFixed(1), S.heading == null ? null : Math.round(S.heading)]);
+}
+function tickLoop() {
+  if (!G.active) return;
+  const now = Date.now(), d = G.door;
+  if (!PF.ready()) {                       // no position yet: slow, steady ticks so it's never silent
+    if (!SPEAKING && now + 100 >= nextTick) { if (nextTick < now - 50) nextTick = now; beep(440, 0.06, 0.45, Math.max(0, (nextTick - now) / 1000), "triangle", "tick finding_position"); lastTickT = now; nextTick += 1000; }
+    return;
+  }
+  if (!G.introDone) { G.introDone = true; intro(); }
+  const e = PF.est(), R = route(d, e), dist = R.dist;
+  const rb = S.heading == null ? 0 : norm180(R.brg - S.heading);
+  if (now - (G.lastEstRec || 0) > 1000) { G.lastEstRec = now; rec("est", [now, +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]); }
+  const moved = PF.stepsSinceReset > 2 || now - G.t0 > 8000;
+  if (moved) G.minDist = Math.min(G.minDist, dist);
+  if (G.arrived && dist > 4) { G.arrived = false; G.minDist = dist; logEv("arrival_undone", +dist.toFixed(1)); }
+  if (!G.arrived && !SPEAKING && now + 100 >= nextTick) {
+    if (nextTick < now - 50) nextTick = now;
+    beep(pitchFor(rb), 0.07, 0.6, Math.max(0, (nextTick - now) / 1000), "triangle", "tick " + Math.round(rb) + "deg " + dist.toFixed(1) + "m gap" + tickGap(dist));
+    lastTickT = now; nextTick += tickGap(dist);
+  }
+  const band = dist > 20 ? 99 : dist > 10 ? 20 : dist > 5 ? 10 : 5;
+  if (G.lastBand == null) G.lastBand = band; else if (band < G.lastBand) { G.lastBand = band; say(`${d.name}, ${Math.round(dist)} metres.`, false); }
+  // arrival: within 1.5 m, or you got within 3 m and are now walking away from it (you've reached and passed it)
+  if (!G.arrived && moved) {
+    if (dist < 1.5) arrive("within_1_5m", e, dist);
+    else if (G.minDist < 3 && dist > G.minDist + 1.2) arrive("passed_closest_" + G.minDist.toFixed(1) + "m", e, dist);
+  }
+}
+function arrive(why, e, dist) {
+  G.arrived = true; const d = G.door; chime();
+  setTimeout(() => say(`You've arrived at ${d.name}.`, false), 900);
+  const [la, lo] = xy2ll(e.x, e.y);
+  G.att.meta.arrival = { t: new Date().toISOString(), why, est: { x: +e.x.toFixed(2), y: +e.y.toFixed(2), lat: +la.toFixed(7), lon: +lo.toFixed(7), sd: +e.sd.toFixed(2) },
+    est_to_map_door_m: +dist.toFixed(2), est_along_m: +alongOf(d, e).toFixed(2), est_out_m: +sideOf(d, e).toFixed(2), heading: S.heading, steps_since_reset: PF.stepsSinceReset,
+    gps: S.gps ? { lat: S.gps.lat, lon: S.gps.lon, acc: S.gps.acc, age_s: (Date.now() - S.gps.t) / 1000 } : null };
+  logEv("arrived", why);
+}
+function endAttempt(outcome) {
+  clearInterval(loop); loop = null;
+  if (G.att) { G.att.meta.result = Object.assign({ t: new Date().toISOString() }, outcome); G.att.meta.ended = new Date().toISOString();
+    SES.attempts.push(Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door })); }
+  G = { active: false }; persist();
+}
+// Watchdog: while guiding, a tick at least every 3 s unless speaking or arrived. If not, restart the sound.
+setInterval(() => {
+  if (!G.active) return;
+  if (!loop) { loop = setInterval(tickLoop, 100); logEv("watchdog", "guide loop restarted"); }
+  if (SPEAKING || G.arrived) return;
+  const now = Date.now(), quiet = now - Math.max(lastTickT, speechEndT);
+  if (quiet > 3000) {
+    rec("snd", [now, "watchdog_restart", 0, AC ? AC.state : "no_audio"]); logEv("watchdog_audio_restart", { quiet_ms: quiet, audio: AC ? AC.state : null });
+    try { if (!AC) unlockAudio(); else if (AC.state !== "running") AC.resume(); } catch (e) {}
+    try { if (silentEl && silentEl.paused) { const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); } } catch (e) {}
+    nextTick = 0; lastTickT = now;
+  } else if (AC && AC.state !== "running" && now - speechEndT > 500) { try { AC.resume(); } catch (e) {} }
+}, 1000);
+
+// ================================================================ I'M AT THE DOOR (ground truth)
+// Called with the door you confirmed. You are standing at its real door.
+function pullTo(x, y, sd, why) {   // move the position guesses towards a known place
+  if (!PF.ready()) { PF.init(x, y, sd, why, 6); return; }
+  let tot = 0; const g = PF.P.map(p => { const v = p.w * Math.exp(-0.5 * ((p.x - x) ** 2 + (p.y - y) ** 2) / (sd * sd)); tot += v; return v; });
+  if (tot > 1e-6) { PF.P.forEach((p, i) => p.w = g[i] + 1e-12); PF.norm(); PF.resample(); } else PF.init(x, y, sd, why, 6);
+  PF.stepsSinceReset = 0; PF.U = [0, 0]; PF.Dused = [0, 0]; PF.lastReset = { t: Date.now(), why }; logEv("reset", why);
+}
+function refineStride(d) {
+  const prev = SES.lastTruth;
+  const info = { from: prev && prev.name, to: d.name };
+  SES.lastTruth = { id: d.id, name: d.name, x: d.x, y: d.y, survey: d.method === "survey", t: Date.now() };
+  if (!prev || !prev.survey || d.method !== "survey" || prev.id === d.id) return;
+  if (!PF.lastReset || !/^at_door/.test(PF.lastReset.why) || Date.now() - prev.t > 15 * 60000) return;   // a corner fix in between, or too long ago
+  const n = PF.U ? Math.hypot(PF.U[0], PF.U[1]) : 0, steps = PF.stepsSinceReset;
+  if (steps < 12 || n / steps < 0.9) { logEv("stride_check_skipped", Object.assign(info, { steps, straightness: steps ? +(n / steps).toFixed(2) : 0 })); return; }
+  const walked = Math.hypot(PF.Dused[0], PF.Dused[1]), truth = Math.hypot(d.x - prev.x, d.y - prev.y), ratio = truth / walked;
+  Object.assign(info, { steps, walked_m: +walked.toFixed(1), true_m: +truth.toFixed(1), ratio: +ratio.toFixed(3) });
+  if (ratio < 0.7 || ratio > 1.4) { logEv("stride_check_rejected", info); return; }
+  prefs.stride_scale = Math.max(0.8, Math.min(1.25, (prefs.stride_scale || 1) * (1 + 0.3 * (ratio - 1)))); prefs.stride_scale_n = (prefs.stride_scale_n || 0) + 1; savePrefs();
+  logEv("stride_refined", Object.assign(info, { new_scale: +prefs.stride_scale.toFixed(3) }));
+}
+function atDoorConfirmed(d) {
+  const guided = G.active ? G.door : null;
+  const s = snapshot(d, guided ? "at_door_confirmed_during_guidance" : "at_door_confirmed");
+  Object.assign(s, { ground_truth: true, build: BUILD, guided_to: guided ? { id: guided.id, name: guided.name } : null, same_as_guided: guided ? guided.id === d.id : null,
+    orientation: { alpha: S.alpha == null ? null : Math.round(S.alpha), beta: S.tilt ? S.tilt[0] : null, gamma: S.tilt ? S.tilt[1] : null, compass: S.heading == null ? null : Math.round(S.heading), compass_acc: S.headAcc },
+    door_estimate: { lat: d.lat, lon: d.lon, method: d.method, confidence: d.confidence, status: d.status, building_type: d.building_type, frontage: d.info.frontage, out: d.info.out, survey: d.method === "survey" },
+    arrival_chime: guided && G.att.meta.arrival ? G.att.meta.arrival : null });
+  persist();
+  refineStride(d);
+  if (G.active) endAttempt({ outcome: "user_at_door", door_id: d.id, door_name: d.name, same_as_target: guided.id === d.id });
+  // you're at this door: use it to correct the position (firmly if the door was surveyed, gently if it's an estimate)
+  const o = d.info.out;
+  pullTo(d.x + o[0] * 0.8, d.y + o[1] * 0.8, d.method === "survey" ? 1.5 : 4, "at_door: " + d.name);
+}
+
+// ================================================================ the device: BACK, MAIN, NEXT
+const DEV = { state: "idle", list: [], idx: 0 };   // state: idle | list | guiding | pick
+function devLog(what) { rec("btn", [Date.now(), what, DEV.state]); }
+function clickSnd() { beep(1800, 0.012, 0.25, 0, "square", "press_click"); }
+function holdSnd() { beep(523, 0.1, 0.35, 0, "sine", "hold_confirm"); beep(784, 0.16, 0.35, 0.11, "sine", "hold_confirm"); }
+function doubleSnd() { beep(1047, 0.05, 0.3, 0, "sine", "double_confirm"); beep(1047, 0.05, 0.3, 0.09, "sine", "double_confirm"); }
+function tripleSnd() { [784, 988, 1175].forEach((f, i) => beep(f, 0.06, 0.3, i * 0.08, "sine", "triple_confirm")); }
+const itemWords = d => { const m = distTo(d); return d.name + (m == null ? "" : `, ${Math.round(m)} metres`); };
+function makeList() { DEV.list = nearest(10); DEV.idx = 0; return DEV.list.length; }
+function noPosition() { say(GD ? "Finding your position. Try again in a moment." : "Still loading the map. Try again in a moment."); }
+function mainClick() {
+  if (DEV.state === "pick") { const d = DEV.list[DEV.idx]; DEV.state = "idle"; atDoorConfirmed(d); say(`Saved: at ${d.name}.`); return; }
+  if (DEV.state === "guiding") { spokenUpdate(); return; }
+  if (DEV.state === "list" && DEV.list[DEV.idx]) { DEV.state = "guiding"; startGuide(DEV.list[DEV.idx]); return; }
+  if (!makeList()) { noPosition(); return; }
+  DEV.state = "list"; say("Doors nearby: " + DEV.list.slice(0, 5).map(itemWords).join(". ") + ".");
+}
+function mainDouble() {   // which way am I facing?
+  if (S.heading == null || !compassLive()) { say("I don't know which way you're facing yet."); return; }
+  if (DEV.state === "guiding" && G.active && PF.ready()) {
+    const d = G.door, e = PF.est(), rb = norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
+    say(`${d.name}, ${clockOf(rb)} o'clock, ${Math.round(Math.hypot(d.x - e.x, d.y - e.y))} metres.`);
+  } else say(`Facing ${cardOf(S.heading)}.`);
+}
+function mainHold() {
+  if (DEV.state === "guiding") { endAttempt({ outcome: "stopped" }); DEV.state = "idle"; say("Guidance stopped."); return; }
+  if (DEV.state === "pick") { DEV.state = DEV.before || "idle"; say("Cancelled."); return; }
+  say("Map."); showMap();
+}
+function move(k) {
+  if (DEV.state === "guiding") return;                 // NEXT and BACK do nothing while guiding (only the click)
+  if (DEV.state === "idle") { if (!makeList()) { noPosition(); return; } DEV.state = "list"; }
+  else { const n = DEV.list.length; if (!n) return; DEV.idx = (DEV.idx + k + n) % n; }
+  const d = DEV.list[DEV.idx]; say(DEV.state === "pick" ? d.name : itemWords(d));
+}
+function atDoorStart() {
+  DEV.before = DEV.state === "pick" ? DEV.before : DEV.state;
+  let L = nearest(8);
+  if (G.active && G.door) L = [G.door].concat(L.filter(x => x.id !== G.door.id)).slice(0, 8);
+  if (!L.length) { noPosition(); return; }
+  DEV.state = "pick"; DEV.list = L; DEV.idx = 0;
+  say("Which door? " + L.slice(0, 4).map(d => d.name).join(". ") + ".");
+}
+// press patterns: click, MAIN double-click, NEXT triple-click, hold 1.5 s
+const HOLD_MS = 1500, MULTI_MS = 380, TRIPLE_GAP = 450;
+const P = { MAIN: {}, NEXT: {}, BACK: {} }; let mainN = 0, mainT = null, nextChain = [], nextSaved = null;
+function pressDown(name) {
+  const p = P[name]; p.fired = false; clearTimeout(p.hold); clickSnd(); flashLed();
+  p.hold = setTimeout(() => { p.fired = true; holdSnd(); devLog(name + "_hold"); if (name === "MAIN") mainHold(); }, HOLD_MS);
+}
+function pressUp(name, cancelled) {
+  const p = P[name]; clearTimeout(p.hold); if (p.fired || cancelled) return;
+  if (name === "MAIN") { mainN++; clearTimeout(mainT); mainT = setTimeout(() => { const n = mainN; mainN = 0;
+    if (n >= 2) { doubleSnd(); devLog("MAIN_double"); mainDouble(); } else { devLog("MAIN_click"); mainClick(); } }, MULTI_MS); return; }
+  if (name === "NEXT") {
+    const now = Date.now(); if (!nextChain.length || now - nextChain[nextChain.length - 1] > TRIPLE_GAP) { nextChain = []; nextSaved = { state: DEV.state, list: DEV.list, idx: DEV.idx }; }
+    nextChain.push(now);
+    if (nextChain.length === 3) { nextChain = []; Object.assign(DEV, nextSaved); tripleSnd(); devLog("NEXT_triple"); atDoorStart(); return; }
+    devLog("NEXT_click"); move(1); return;
+  }
+  devLog("BACK_click"); move(-1);
+}
+function bindButton(el, name) {
+  let down = false, lastDown = 0;
+  el.addEventListener("pointerdown", e => { e.preventDefault(); down = true; lastDown = Date.now(); try { el.setPointerCapture(e.pointerId); } catch (x) {} pressDown(name); });
+  el.addEventListener("pointerup", () => { if (!down) return; down = false; pressUp(name, false); });
+  el.addEventListener("pointercancel", () => { if (!down) return; down = false; pressUp(name, true); });
+  // VoiceOver double-tap and keyboards send a plain click with no pointer press
+  el.addEventListener("click", e => { e.preventDefault(); if (Date.now() - lastDown < 800) return; pressDown(name); pressUp(name, false); });
+  el.addEventListener("contextmenu", e => e.preventDefault());
+}
+function flashLed() { const l = $("dLed"); if (!l) return; l.classList.add("blink"); setTimeout(() => l.classList.remove("blink"), 120); }
+setInterval(() => { const l = $("dLed"); if (!l) return; l.className = "led " + (G.active ? (PF.ready() ? "guiding" : "finding") : DEV.state === "pick" ? "pick" : ""); }, 300);
+
+// ================================================================ screens
+function showDevice() { $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("devScreen").classList.add("on"); $("devScreen").removeAttribute("aria-hidden"); closeCard(); setTimeout(() => $("dMain").focus(), 50); }
+function showMap() { $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); }
+bindButton($("dMain"), "MAIN"); bindButton($("dNext"), "NEXT"); bindButton($("dBack"), "BACK");
+
+// ---- map
+const map = L.map("map", { zoomControl: false, maxZoom: 21 }).setView([51.7525, -0.3386], 17);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxNativeZoom: 19, maxZoom: 21, attribution: "© OpenStreetMap contributors" }).addTo(map);
+document.querySelector("#map .leaflet-tile-pane").setAttribute("aria-hidden", "true");
+const pins = {}; let sel = null, meDot = null, meRing = null, centred = false;
+const COL = { green: "#1a7f37", orange: "#b06d00", red: "#c4302b", high: "#1a7f37", medium: "#b06d00", low: "#c4302b" };
+function pinLabel(f) {
+  const p = f.properties, d = GD && GD.doors[p.id], me = whereAmI();
+  if (!d || !me) return p.name;
+  return `${p.name}, ${Math.round(Math.hypot(d.x - me.x, d.y - me.y))} metres, ${whereWords(me, d)}`;
+}
+function drawPins() {
+  features.forEach(f => {
+    const p = f.properties, col = p.method === "survey" ? "#111" : (COL[p.confidence_colour || p.confidence_level] || "#555");
+    const m = L.marker([f.geometry.coordinates[1], f.geometry.coordinates[0]], { keyboard: true, title: "",
+      icon: L.divIcon({ className: "pin", iconSize: [22, 22], iconAnchor: [11, 11], html: `<span style="background:${col}"></span>` }) }).addTo(map);
+    m.on("click", ev => { L.DomEvent.stopPropagation(ev); openCard(f); });
+    const el = m.getElement(); el.setAttribute("role", "button"); el.setAttribute("aria-label", p.name);
+    pins[p.id] = { m, f, el };
+  });
+  refreshPins(true);
+}
+// screen readers go through pins in page order, so keep the pins in order: nearest first
+let lastOrder = "";
+function refreshPins(force) {
+  const me = whereAmI(); if (!me || !GD) return;
+  const list = Object.values(pins).map(q => { const d = GD.doors[q.f.properties.id]; return { q, dist: d ? Math.hypot(d.x - me.x, d.y - me.y) : 1e9 }; }).sort((a, b) => a.dist - b.dist);
+  list.forEach(({ q }) => q.el.setAttribute("aria-label", pinLabel(q.f)));
+  const order = list.map(x => x.q.f.properties.id).join(",");
+  if (force || order !== lastOrder) { lastOrder = order; const pane = map.getPane("markerPane"); list.forEach(({ q }) => pane.appendChild(q.el)); }
+  if (sel) $("cMeta").textContent = pinLabel(sel).split(", ").slice(1).join(", ");
+}
+function drawMe() {
+  let ll = null, acc = null;
+  if (PF.ready()) { const e = PF.est(); ll = xy2ll(e.x, e.y); acc = e.sd; } else if (S.gps) { ll = [S.gps.lat, S.gps.lon]; acc = S.gps.acc; }
+  if (!ll) return;
+  if (!meDot) { meRing = L.circle(ll, { radius: acc, color: "#0a5bd3", weight: 1, fillOpacity: .08, interactive: false }).addTo(map);
+    meDot = L.circleMarker(ll, { radius: 8, color: "#fff", weight: 3, fillColor: "#0a5bd3", fillOpacity: 1, interactive: false }).addTo(map);
+    [meRing, meDot].forEach(x => x.getElement && x.getElement() && x.getElement().setAttribute("aria-hidden", "true")); }
+  else { meDot.setLatLng(ll); meRing.setLatLng(ll).setRadius(acc); }
+  if (!centred) { centred = true; map.setView(ll, 18); }
+}
+setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); refreshPins(false); } }, 2000);
+function openCard(f) {
+  sel = f; $("cName").textContent = f.properties.name; $("cMeta").textContent = pinLabel(f).split(", ").slice(1).join(", ") || "Finding your position…";
+  Object.values(pins).forEach(q => q.el.classList.toggle("sel", q.f === f));
+  $("card").classList.add("open"); setTimeout(() => $("cGuide").focus(), 50);
+}
+function closeCard() { $("card").classList.remove("open"); sel = null; Object.values(pins).forEach(q => q.el.classList.remove("sel")); }
+$("cClose").onclick = closeCard;
+map.on("click", closeCard);
+$("cGuide").onclick = () => {
+  startSensors();                                         // must be first in the tap (iPhone permission pop-up)
+  const d = sel && doorsList().find(x => x.id === sel.properties.id); if (!d) return;
+  showDevice(); DEV.state = "guiding"; startGuide(d);
+};
+
+// ---- settings and export
+function sessStat() { const a = loadAll(); const n = a.sessions.reduce((s, x) => s + x.attempts.length, 0), m = a.sessions.reduce((s, x) => s + x.at_door.length, 0);
+  $("sStat").textContent = `On this phone: ${a.sessions.length} sessions, ${n} guided walks, ${m} "at the door" confirmations. About ${Math.round(JSON.stringify(a).length / 1024)} KB.`; }
+function speechLabel() { $("sSpeech").textContent = prefs.speech === "voiceover" ? "Spoken by: VoiceOver (tap to use the app's own voice)" : "Spoken by: the app's own voice (tap if you use VoiceOver)"; }
+$("btnSettings").onclick = () => { persist(); sessStat(); speechLabel(); $("settings").classList.add("open"); setTimeout(() => $("sClose").focus(), 50); };
+$("sClose").onclick = () => $("settings").classList.remove("open");
+$("sSpeech").onclick = () => { prefs.speech = prefs.speech === "voiceover" ? "app" : "voiceover"; savePrefs(); speechLabel(); say("Speech will now come from " + (prefs.speech === "voiceover" ? "VoiceOver." : "the app's own voice.")); };
+const exName = () => `waychain-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
+const exText = () => { persist(); return JSON.stringify(Object.assign({ exported_at: new Date().toISOString(), build: BUILD, private: "contains location data - do not publish" }, loadAll())); };
+function download() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([exText()], { type: "application/json" })); a.download = exName(); document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000); }
+$("sExport").onclick = async () => {
+  const file = new File([exText()], exName(), { type: "application/json" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waychain sessions" }); } catch (e) {} } else download();
+};
+$("sClear").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone.")) return;
+  ALL = []; if (DB) DB.transaction("sessions", "readwrite").objectStore("sessions").clear(); SES = null; newSession(); sessStat(); };
+
+// ---- load data
+fetch("entrances.geojson", { cache: "no-cache" }).then(r => r.json()).then(fc => {
+  features = fc.features.filter(f => (f.properties.version || "v2") === "v2");
+  const go = () => { if (!GD) { setTimeout(go, 200); return; } drawPins(); };
+  go();
+}).catch(e => toast("Could not load the door estimates"));
+
+window.Waychain = { PF, S, G: () => G, DEV, pitchFor, tickGap, get SPEAKING() { return SPEAKING; }, doorsList, nearest, startGuide, onStep, onGps, ll2xy, xy2ll, prefs, idbReady, loadAll, persist,
+  strideNow, pullTo, atDoorConfirmed, _testStopLoop: () => { clearInterval(loop); loop = null; }, _testAudio: () => AC, get GD() { return GD; }, mainClick, mainDouble, mainHold, move, atDoorStart, P, pressDown, pressUp, CORNER_LOG };
+})();
