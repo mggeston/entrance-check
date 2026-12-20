@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-8";
+const BUILD = "device-9";
 // Two areas, each with its own data files. Chosen by ?area=ely in the link, else the last area used, else St Albans;
 // the first GPS fix switches to the other area if you are clearly there (see areaCheck in the map code).
 const AREAS = { stalbans: { name: "St Albans", guide: "guide_data.json", doors: "entrances.geojson", lat: 51.7525, lon: -0.3386 },
@@ -843,7 +843,7 @@ function showMap() { $("devScreen").classList.remove("on"); $("devScreen").setAt
 bindButton($("dMain"), "MAIN"); bindButton($("dNext"), "NEXT"); bindButton($("dBack"), "BACK");
 
 // ---- map: vector map (sharp at every zoom, rotates with two fingers). OpenStreetMap data via OpenFreeMap.
-const map = new maplibregl.Map({ container: "map", style: "https://tiles.openfreemap.org/styles/liberty", center: [AREAS[AREA].lon, AREAS[AREA].lat], zoom: 17, minZoom: 12, maxZoom: 22,
+const map = new maplibregl.Map({ container: "map", style: "https://tiles.openfreemap.org/styles/liberty", center: [AREAS[AREA].lon, AREAS[AREA].lat], zoom: 17, minZoom: 4, maxZoom: 22,
   pitchWithRotate: false, touchPitch: false, maxPitch: 0, attributionControl: { compact: true } });
 map.touchZoomRotate.enableRotation(); map.dragRotate.enable(); map.keyboard.enable();
 map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: false }), "top-left");   // compass: tap to turn north up again
