@@ -383,15 +383,15 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     0.2665789,
-     52.3996692
+     0.2666015,
+     52.3996607
     ]
    },
    "properties": {
     "name": "Ely Library",
-    "method": "unit-split",
-    "confidence": 0.26,
-    "confidence_colour": "red",
+    "method": "image-relative",
+    "confidence": 0.57,
+    "confidence_colour": "orange",
     "status": "frontage only",
     "id": "node/29864948-v2",
     "osm_id": "node/29864948",
@@ -401,7 +401,7 @@
     "street": "The Cloisters",
     "category": "amenity=library",
     "p_right_unit": 0.95,
-    "p_right_side": 0.45,
+    "p_right_side": 1.0,
     "p_position_along": 0.6,
     "unit_id": "U554304-280378",
     "building_id": "way/57833290",
@@ -424,18 +424,19 @@
     ],
     "frontage_length_m": 8.2,
     "frontage_start": [
-     0.2666304,
-     52.3996499
+     0.2665273131906409,
+     52.39968849608138
     ],
     "frontage_end": [
-     0.2665273,
-     52.3996885
+     0.2666304131906651,
+     52.39964989608136
     ],
     "side_warning": "chosen wall is a short side wall; door may be on the main front",
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
-    "photos_checked": 1,
+    "photos_checked": 2,
     "sources": [
      {
       "key": "osm",
@@ -444,24 +445,21 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "os_openmap_local",
-      "name": "OS OpenMap Local",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
-     },
-     {
-      "key": "inspire",
-      "name": "HM Land Registry INSPIRE Index Polygons",
-      "licence": "OGL v3.0 (INSPIRE conditions)",
-      "attribution": "This information is subject to Crown copyright and database rights 2026 and is reproduced with the permission of HM Land Registry. The polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights 2026 Ordnance Survey AC0000851063."
-     },
-     {
-      "key": "os_open_uprn",
-      "name": "OS Open UPRN",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
-    ]
+    ],
+    "image": {
+     "title": "File:Ely Library.jpg",
+     "page": "https://commons.wikimedia.org/wiki/File:Ely_Library.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 3.0",
+     "author": "Magnus Manske",
+     "date": ""
+    },
+    "reading_note": "glazed entrance doors under the canopy, in the right-hand glass part of the library front; brick wall with LIBRARY lettering to the left; head-on view"
    }
   },
   {
@@ -2167,8 +2165,8 @@
    },
    "properties": {
     "name": "Peacocks Tearoom",
-    "method": "unit-split",
-    "confidence": 0.31,
+    "method": "image-relative",
+    "confidence": 0.49,
     "confidence_colour": "red",
     "status": "frontage only",
     "id": "node/971884675-v2",
@@ -2179,8 +2177,8 @@
     "street": "Waterside",
     "category": "amenity=cafe",
     "p_right_unit": 0.95,
-    "p_right_side": 0.95,
-    "p_position_along": 0.35,
+    "p_right_side": 1.0,
+    "p_position_along": 0.52,
     "unit_id": "U554590-279972",
     "building_id": "way/224239886",
     "inspire_ids": [
@@ -2191,18 +2189,19 @@
     ],
     "frontage_length_m": 13.0,
     "frontage_start": [
-     0.2705425,
-     52.3959839
+     0.27054251319030087,
+     52.395983896078384
     ],
     "frontage_end": [
-     0.2706547,
-     52.3958892
+     0.27065471319029794,
+     52.395889196078336
     ],
     "side_warning": null,
     "methods_considered": [
-     "unit-split"
+     "unit-split",
+     "image-relative"
     ],
-    "photos_checked": 1,
+    "photos_checked": 2,
     "sources": [
      {
       "key": "osm",
@@ -2211,24 +2210,21 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "os_openmap_local",
-      "name": "OS OpenMap Local",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
-     },
-     {
-      "key": "inspire",
-      "name": "HM Land Registry INSPIRE Index Polygons",
-      "licence": "OGL v3.0 (INSPIRE conditions)",
-      "attribution": "This information is subject to Crown copyright and database rights 2026 and is reproduced with the permission of HM Land Registry. The polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights 2026 Ordnance Survey AC0000851063."
-     },
-     {
-      "key": "os_open_uprn",
-      "name": "OS Open UPRN",
-      "licence": "OGL v3.0",
-      "attribution": "Contains OS data (c) Crown copyright and database right 2026"
+      "key": "geograph",
+      "name": "Geograph Britain and Ireland",
+      "licence": "CC BY-SA 2.0",
+      "attribution": "photographer named on each photo page, geograph.org.uk"
      }
-    ]
+    ],
+    "image": {
+     "title": "TL5479 : Peacocks Tearoom, Waterside, Ely",
+     "page": "https://www.geograph.org.uk/photo/2925074",
+     "source": "Geograph",
+     "licence": "CC BY-SA 2.0",
+     "author": "ethics girl",
+     "date": "2012-04-26"
+    },
+    "reading_note": "front door in the middle of the house front, behind the picket fence; head-on view"
    }
   },
   {
