@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-3";
+const BUILD = "device-4";
 const $ = id => document.getElementById(id);
 const STORE = "waychain-sessions-v1", PREFS = "waychain-prefs-v1";
 const prefs = Object.assign({ speech: "app", stride_scale: 1, stride_scale_n: 0 }, JSON.parse(localStorage.getItem(PREFS) || "{}"));
@@ -315,6 +315,7 @@ function fixUnits(t) { return t.replace(/\b1 metres\b/g, "1 metre"); }
 let SPEAKING = false, speakUntil = 0; const UTTS = [];   // keep utterances referenced (iOS drops onend otherwise)
 function speechDone() { if (speechSynthesis.speaking || speechSynthesis.pending) return; if (SPEAKING) rec("speech", [Date.now(), "all_done"]); SPEAKING = false; speechEndT = Date.now(); setTimeout(() => { wakeAudio(); nextTick = 0; }, 250); }
 setInterval(() => { if (SPEAKING && Date.now() > speakUntil && !speechSynthesis.speaking) speechDone(); }, 500);   // safety net if iOS never reports the end
+let SAY_GEN = 0, SAY_AT = 0;   // sentences keep their order; an interrupting sentence drops ones still waiting
 function say(text, interrupt = true, onDone) {
   text = fixUnits(text);
   if (prefs.speech === "voiceover") {     // VoiceOver reads it, so the two voices don't talk over each other
@@ -323,7 +324,8 @@ function say(text, interrupt = true, onDone) {
   }
   if (!("speechSynthesis" in window)) return;
   const busy = speechSynthesis.speaking || speechSynthesis.pending;
-  if (interrupt && busy) speechSynthesis.cancel();
+  if (interrupt) { SAY_GEN++; SAY_AT = 0; if (busy) speechSynthesis.cancel(); }
+  const gen = SAY_GEN;
   // No named voice: iPhone's default English voice is always installed (a chosen voice may not be downloaded and stay silent).
   const u = new SpeechSynthesisUtterance(text); u.lang = "en-GB"; u.rate = 1.05;
   let started = false, tries = 0;
@@ -334,13 +336,16 @@ function say(text, interrupt = true, onDone) {
   SPEAKING = true; speakUntil = Math.max(speakUntil, Date.now()) + 1500 + text.length * 75; UTTS.push(u);
   rec("said", [Date.now(), text, interrupt ? "interrupting" : "queued"]);
   // wait for any button sound to finish, and leave a gap after a cancel, before speaking
-  const go = () => { tries++; try { speechSynthesis.speak(u); } catch (e) { rec("speech", [Date.now(), "error throw", text]); }
+  const go = () => { if (gen !== SAY_GEN) { const k = UTTS.indexOf(u); if (k >= 0) UTTS.splice(k, 1); rec("speech", [Date.now(), "dropped_for_newer", text]); speechDone(); return; }
+    tries++; const t0 = Date.now(); try { speechSynthesis.speak(u); } catch (e) { rec("speech", [Date.now(), "error throw", text]); }
     // self-check: if speech hasn't really started, try once more, then give up so the ticks don't wait in silence
-    setTimeout(() => { if (started || !UTTS.includes(u)) return;
+    const check = () => { if (started || !UTTS.includes(u)) return;
+      if (speechSynthesis.speaking && Date.now() - t0 < 30000) { setTimeout(check, 1000); return; }   // still waiting behind another sentence: not a failure
       if (tries < 2) { rec("speech", [Date.now(), "no_start_retry", text]); speechSynthesis.cancel(); setTimeout(go, 120); }
-      else { rec("speech", [Date.now(), "no_start_gave_up", text]); const k = UTTS.indexOf(u); if (k >= 0) UTTS.splice(k, 1); SPEAKING = false; speakUntil = 0; speechEndT = Date.now(); } }, 2500); };
+      else { rec("speech", [Date.now(), "no_start_gave_up", text]); const k = UTTS.indexOf(u); if (k >= 0) UTTS.splice(k, 1); SPEAKING = false; speakUntil = 0; speechEndT = Date.now(); } }; setTimeout(check, 2500); };
   const wait = Math.max(interrupt && busy ? 80 : 0, (S.sndBusyUntil || 0) - Date.now());
-  if (wait > 0) setTimeout(go, wait); else go();
+  const at = Math.max(Date.now() + wait, SAY_AT); SAY_AT = at + 1;
+  if (at > Date.now()) setTimeout(go, at - Date.now()); else go();
 }
 
 // ---------------------------------------------------------------- sessions (private, on this phone)
