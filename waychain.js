@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-2";
+const BUILD = "device-3";
 const $ = id => document.getElementById(id);
 const STORE = "waychain-sessions-v1", PREFS = "waychain-prefs-v1";
 const prefs = Object.assign({ speech: "app", stride_scale: 1, stride_scale_n: 0 }, JSON.parse(localStorage.getItem(PREFS) || "{}"));
@@ -55,7 +55,7 @@ function unlockAudio() {
   try { if (!silentEl) { silentEl = document.createElement("audio"); silentEl.src = silentWavUrl(); silentEl.loop = true; silentEl.setAttribute("playsinline", ""); silentEl.setAttribute("x-webkit-airplay", "deny"); }
         const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {}
   try { if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); AC.onstatechange = () => rec("snd", [Date.now(), "audio_state", 0, AC.state]); } AC.resume(); } catch (e) {}
-  try { if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}  // unlock speech inside the tap
+  try { if ("speechSynthesis" in window && !S.speechUnlocked) { S.speechUnlocked = true; const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}  // unlock speech inside the tap
 }
 let headX = null, headY = null;
 // Compass correction: phone compasses are often pulled 10-20 degrees off by steel shopfronts and the phone itself.
@@ -304,6 +304,7 @@ function beep(f, dur, vol = 0.25, when = 0, type = "sine", what = "beep") {
   if (AC.state !== "running") { wakeAudio(); S.audioHiccups = (S.audioHiccups || 0) + 1; }
   const t0 = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
   o.frequency.value = f; o.type = type; g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.005); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  if (!String(what).startsWith("tick")) S.sndBusyUntil = Math.max(S.sndBusyUntil || 0, Date.now() + (when + dur) * 1000 + 40);   // speech waits for button sounds
   o.connect(g).connect(AC.destination); o.start(t0); o.stop(t0 + dur + 0.02);
 }
 function chime() { beep(660, 0.25, 0.3, 0, "sine", "chime"); beep(880, 0.25, 0.3, 0.18, "sine", "chime"); beep(1320, 0.5, 0.3, 0.36, "sine", "chime"); }
@@ -321,14 +322,25 @@ function say(text, interrupt = true, onDone) {
     rec("said", [Date.now(), text, "voiceover"]); return;
   }
   if (!("speechSynthesis" in window)) return;
-  if (interrupt) speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text); if (voice) u.voice = voice; u.lang = "en-GB"; u.rate = 1.05;
-  u.onstart = () => rec("speech", [Date.now(), "start", text]);
+  const busy = speechSynthesis.speaking || speechSynthesis.pending;
+  if (interrupt && busy) speechSynthesis.cancel();
+  // No named voice: iPhone's default English voice is always installed (a chosen voice may not be downloaded and stay silent).
+  const u = new SpeechSynthesisUtterance(text); u.lang = "en-GB"; u.rate = 1.05;
+  let started = false, tries = 0;
+  u.onstart = () => { started = true; rec("speech", [Date.now(), "start", text]); };
   u.onend = u.onerror = ev => { rec("speech", [Date.now(), ev && ev.type === "error" ? "error " + (ev.error || "") : "end", text]);
-    UTTS.splice(UTTS.indexOf(u), 1); speechDone(); if (onDone) { const f = onDone; onDone = null; f(); } };
+    const k = UTTS.indexOf(u); if (k >= 0) UTTS.splice(k, 1); speechDone(); if (onDone) { const f = onDone; onDone = null; f(); } };
   if (onDone) setTimeout(() => { if (onDone) { const f = onDone; onDone = null; f(); } }, 1500 + text.length * 75);   // if iOS never reports the end
   SPEAKING = true; speakUntil = Math.max(speakUntil, Date.now()) + 1500 + text.length * 75; UTTS.push(u);
-  speechSynthesis.speak(u); rec("said", [Date.now(), text, interrupt ? "interrupting" : "queued"]);
+  rec("said", [Date.now(), text, interrupt ? "interrupting" : "queued"]);
+  // wait for any button sound to finish, and leave a gap after a cancel, before speaking
+  const go = () => { tries++; try { speechSynthesis.speak(u); } catch (e) { rec("speech", [Date.now(), "error throw", text]); }
+    // self-check: if speech hasn't really started, try once more, then give up so the ticks don't wait in silence
+    setTimeout(() => { if (started || !UTTS.includes(u)) return;
+      if (tries < 2) { rec("speech", [Date.now(), "no_start_retry", text]); speechSynthesis.cancel(); setTimeout(go, 120); }
+      else { rec("speech", [Date.now(), "no_start_gave_up", text]); const k = UTTS.indexOf(u); if (k >= 0) UTTS.splice(k, 1); SPEAKING = false; speakUntil = 0; speechEndT = Date.now(); } }, 2500); };
+  const wait = Math.max(interrupt && busy ? 80 : 0, (S.sndBusyUntil || 0) - Date.now());
+  if (wait > 0) setTimeout(go, wait); else go();
 }
 
 // ---------------------------------------------------------------- sessions (private, on this phone)
@@ -733,7 +745,8 @@ function bindButton(el, name) {
   el.addEventListener("contextmenu", e => e.preventDefault());
 }
 function flashLed() { const l = $("dLed"); if (!l) return; l.classList.add("blink"); setTimeout(() => l.classList.remove("blink"), 120); }
-setInterval(() => { const l = $("dLed"); if (!l) return; l.className = "led " + (G.active ? (PF.ready() ? "guiding" : "finding") : DEV.state === "pick" ? "pick" : ""); }, 300);
+function mapBtnState() { const b = $("dMapBtn"); if (b) b.hidden = !!(G.active || DEV.state === "pick"); }   // no map while guiding (device emulation)
+setInterval(() => { const l = $("dLed"); if (!l) return; l.className = "led " + (G.active ? (PF.ready() ? "guiding" : "finding") : DEV.state === "pick" ? "pick" : ""); mapBtnState(); }, 300);
 
 // ================================================================ screens
 function showDevice() { $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("devScreen").classList.add("on"); $("devScreen").removeAttribute("aria-hidden"); closeCard(); setTimeout(() => $("dMain").focus(), 50); }
@@ -754,6 +767,13 @@ map.on("load", () => { styleReady = true;
   // The background's raised 3D buildings lean away from their true footprint, and its own shop icons sit
   // at rough points inside shops, not at doors. Both made correct pins look misplaced, so drop them.
   ["building-3d", "poi_r20", "poi_r7", "poi_r1"].forEach(id => { if (map.getLayer(id)) map.removeLayer(id); });
+  // the background's flat buildings only showed when zoomed out (3D took over closer in): show them flat at every zoom, everywhere
+  if (map.getLayer("building")) {
+    map.setLayerZoomRange("building", 13, 24); map.setPaintProperty("building", "fill-color", "#d6cfc7"); map.setPaintProperty("building", "fill-outline-color", "#8c8178");
+    map.addLayer({ id: "building-line", type: "line", source: "openmaptiles", "source-layer": "building", minzoom: 15,
+      paint: { "line-color": "#8c8178", "line-width": ["interpolate", ["linear"], ["zoom"], 16, 0.5, 20, 1.5] } }, "building");
+    map.moveLayer("building-line", map.getLayer("boundary_3") ? "boundary_3" : undefined);
+  }
   ourBuildings(); });
 // Draw the same OpenStreetMap building outlines the door estimates were made from, flat, so every pin sits on its wall.
 function ourBuildings() {
@@ -825,7 +845,7 @@ $("sClose").onclick = () => $("settings").classList.remove("open");
 // ---- button key on the device screen (seen and read by VoiceOver; the device behind it is hidden while open)
 function openKey() { $("dKey").classList.add("open"); $("devScreen").querySelector(".dev").inert = true; $("dKeyBtn").inert = true; setTimeout(() => $("dKeyTitle").focus(), 50); }
 function closeKey() { $("dKey").classList.remove("open"); $("devScreen").querySelector(".dev").inert = false; $("dKeyBtn").inert = false; setTimeout(() => $("dKeyBtn").focus(), 50); }
-$("dKeyBtn").onclick = openKey; $("dKeyClose").onclick = closeKey;
+$("dKeyBtn").onclick = openKey; $("dMapBtn").onclick = () => { if (G.active || DEV.state === "pick") return; clickSnd(); showMap(); }; $("dKeyClose").onclick = closeKey;
 $("dKey").addEventListener("click", e => { if (e.target === $("dKey")) closeKey(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dKey").classList.contains("open")) closeKey(); });
 $("sSpeech").onclick = () => { prefs.speech = prefs.speech === "voiceover" ? "app" : "voiceover"; savePrefs(); speechLabel(); say("Speech will now come from " + (prefs.speech === "voiceover" ? "VoiceOver." : "the app's own voice.")); };

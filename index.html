@@ -77,6 +77,9 @@
            background:repeating-linear-gradient(45deg, #e5b824 0 3px, #cfa31a 3px 5px), #e5b824; box-shadow:0 2px 3px rgba(0,0,0,.25); }
   #dKeyBtn { position:absolute; top:max(14px, env(safe-area-inset-top)); right:14px; z-index:2; min-width:48px; min-height:48px; padding:0 16px; border-radius:24px;
              border:2px solid #36393c; background:#fff; color:#1b1d21; font:600 17px/1 -apple-system, system-ui, sans-serif; }
+  #dMapBtn { position:absolute; top:max(14px, env(safe-area-inset-top)); left:14px; z-index:2; min-width:48px; min-height:48px; padding:0 18px; border-radius:24px;
+             border:2px solid #36393c; background:#fff; color:#1b1d21; font:600 17px/1 -apple-system, system-ui, sans-serif; }
+  #dMapBtn[hidden] { display:none; }
   #dKey { position:fixed; inset:0; z-index:2600; display:none; background:rgba(20,22,24,.55); align-items:flex-end; justify-content:center; }
   #dKey.open { display:flex; }
   #dKey .box { background:#fff; color:#1b1d21; width:min(560px, 100%); max-height:88vh; overflow:auto; border-radius:18px 18px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom));
@@ -126,6 +129,7 @@
     <div class="strap" aria-hidden="true"></div>
   </div>
   <button id="dKeyBtn" aria-haspopup="dialog">Button key</button>
+  <button id="dMapBtn">Map</button>
 </div>
 <div id="dKey" role="dialog" aria-modal="true" aria-labelledby="dKeyTitle">
   <div class="box">
@@ -139,6 +143,8 @@
       <dd>While guiding: which way the door is, as a clock direction. Not guiding: which way you are facing.</dd>
       <dt>Hold for a second and a half</dt>
       <dd>While guiding: stop guiding. While choosing a door: cancel. Otherwise: go back to the map.</dd>
+      <dt>Map button (top left)</dt>
+      <dd>Goes back to the map. It is only there when you are not guiding.</dd>
     </dl>
     <h3>NEXT and BACK</h3>
     <dl>
@@ -169,6 +175,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=4"></script>
+<script src="waychain.js?v=5"></script>
 </body>
 </html>
