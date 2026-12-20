@@ -186,7 +186,7 @@ function unlockAudio() {
   try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}   // iOS 17+: ignore the silent switch
   try { if (!silentEl) { silentEl = document.createElement("audio"); silentEl.src = silentWavUrl(); silentEl.loop = true; silentEl.setAttribute("playsinline", ""); silentEl.setAttribute("x-webkit-airplay", "deny"); }
         const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {}
-  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); AC.resume(); } catch (e) {}
+  try { if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); AC.onstatechange = () => rec("snd", [Date.now(), "audio_state", 0, AC.state]); } AC.resume(); } catch (e) {}
   try { if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}  // unlock speech inside the tap
 }
 S.perm = { orient: "not asked", motion: "not asked" };
@@ -213,7 +213,7 @@ async function afterPermission() {
   }
   await keepAwake();
   beep(880, 0.12);
-  const sample = () => { try { if (AC && AC.state !== "running") AC.resume(); } catch (e) {} [150, 90, 48, 18, 0].forEach((ang, i) => beep(pitchFor(ang), 0.07, 0.6, 0.25 + i * 0.35, "triangle")); };
+  const sample = () => { try { if (AC && AC.state !== "running") AC.resume(); } catch (e) {} [150, 90, 48, 18, 0].forEach((ang, i) => beep(pitchFor(ang), 0.07, 0.6, 0.25 + i * 0.35, "triangle", "sample_tick")); };
   setTimeout(() => say("Sound check. You should hear ticks next, going from low to high.", true, sample), 200);
   refreshStatus();
 }
@@ -539,33 +539,37 @@ const PF = {
 // starting it while speech plays cuts the speech off on iPhone).
 function wakeAudio() { if (SPEAKING) return; try { if (AC && AC.state !== "running") AC.resume(); } catch (e) {} }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(wakeAudio, 300); });
-function beep(f, dur, vol = 0.25, when = 0, type = "sine") {
-  if (!AC) return; if (AC.state !== "running") { wakeAudio(); S.audioHiccups = (S.audioHiccups || 0) + 1; }
+function beep(f, dur, vol = 0.25, when = 0, type = "sine", what = "beep") {
+  if (!AC) { rec("snd", [Date.now(), what, Math.round(f), "no_audio"]); return; }
+  rec("snd", [Math.round(Date.now() + when * 1000), what, Math.round(f), AC.state]);
+  if (AC.state !== "running") { wakeAudio(); S.audioHiccups = (S.audioHiccups || 0) + 1; }
   const t0 = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
   o.frequency.value = f; o.type = type; g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.005); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
   o.connect(g).connect(AC.destination); o.start(t0); o.stop(t0 + dur + 0.02);
 }
-function chime() { beep(660, 0.25, 0.3, 0); beep(880, 0.25, 0.3, 0.18); beep(1320, 0.5, 0.3, 0.36); }
+function chime() { beep(660, 0.25, 0.3, 0, "sine", "chime"); beep(880, 0.25, 0.3, 0.18, "sine", "chime"); beep(1320, 0.5, 0.3, 0.36, "sine", "chime"); }
 let voice = null;
 function pickVoice() { const v = speechSynthesis.getVoices(); voice = v.find(x => x.lang === "en-GB") || v.find(x => x.lang && x.lang.startsWith("en")) || null; }
 if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 function fixUnits(t) { return t.replace(/\b1 metres\b/g, "1 metre"); }
 let SPEAKING = false, speakUntil = 0; const UTTS = [];   // keep utterances referenced (iOS drops onend otherwise)
-function speechDone() { if (speechSynthesis.speaking || speechSynthesis.pending) return; SPEAKING = false; setTimeout(() => { wakeAudio(); nextTick = 0; }, 250); }
+function speechDone() { if (speechSynthesis.speaking || speechSynthesis.pending) return; if (SPEAKING) rec("speech", [Date.now(), "all_done"]); SPEAKING = false; setTimeout(() => { wakeAudio(); nextTick = 0; }, 250); }
 setInterval(() => { if (SPEAKING && Date.now() > speakUntil && !speechSynthesis.speaking) speechDone(); }, 500);   // safety net if iOS never reports the end
 function say(text, interrupt = true, onDone) {
   text = fixUnits(text);
   if (prefs.speech === "voiceover") {     // VoiceOver reads it, so the two voices don't talk over each other
     const L = $("gLive"); L.textContent = ""; setTimeout(() => { L.textContent = text; }, 60);
-    if (G.active) rec("said", [Date.now(), text]); return;
+    rec("said", [Date.now(), text, "voiceover"]); return;
   }
   if (!("speechSynthesis" in window)) return;
   if (interrupt) speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text); if (voice) u.voice = voice; u.lang = "en-GB"; u.rate = 1.05;
-  u.onend = u.onerror = () => { UTTS.splice(UTTS.indexOf(u), 1); speechDone(); if (onDone) { const f = onDone; onDone = null; f(); } };
+  u.onstart = () => rec("speech", [Date.now(), "start", text]);
+  u.onend = u.onerror = ev => { rec("speech", [Date.now(), ev && ev.type === "error" ? "error " + (ev.error || "") : "end", text]);
+    UTTS.splice(UTTS.indexOf(u), 1); speechDone(); if (onDone) { const f = onDone; onDone = null; f(); } };
   if (onDone) setTimeout(() => { if (onDone) { const f = onDone; onDone = null; f(); } }, 1500 + text.length * 75);   // if iOS never reports the end
   SPEAKING = true; speakUntil = Math.max(speakUntil, Date.now()) + 1500 + text.length * 75; UTTS.push(u);
-  speechSynthesis.speak(u); if (G.active) rec("said", [Date.now(), text]);
+  speechSynthesis.speak(u); rec("said", [Date.now(), text, interrupt ? "interrupting" : "queued"]);
 }
 
 // ---------------------------------------------------------------- sessions (private, on this phone)
@@ -586,7 +590,8 @@ const idbReady = new Promise(res => {
     rq.onerror = () => res(false);
   } catch (e) { res(false); }
 });
-function idbPut(s) { if (!DB) return; try { DB.transaction("sessions", "readwrite").objectStore("sessions").put(JSON.parse(JSON.stringify(s))); } catch (e) { toast2("Could not save: please export sessions"); } }
+function idbPut(s) { if (!DB) return; const st = () => DB.transaction("sessions", "readwrite").objectStore("sessions");
+  try { st().put(s); } catch (e) { try { st().put(JSON.parse(JSON.stringify(s))); } catch (e2) { toast2("Could not save: please export sessions"); } } }
 function loadAll() { return { sessions: ALL }; }
 function newSession() {
   SES = { id: "s" + Date.now(), started: new Date().toISOString(), app: "waychain-guide", version: 1, ua: navigator.userAgent,
@@ -607,7 +612,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) persi
 function cur() { return G.active && G.att ? G.att.log : (SES ? SES.free : null); }
 function rec(kind, v) { const L = cur(); if (!L) return; (L[kind] = L[kind] || []).push(v);
   // keep the between-attempt log from growing without limit
-  if (!G.active && L[kind].length > 3000) L[kind].splice(0, L[kind].length - 3000); }
+  if (!G.active && L[kind].length > 150000) L[kind].splice(0, L[kind].length - 150000); }
 function logEv(type, detail) { rec("ev", [Date.now(), type, detail]); }
 function toast2(m) { if (typeof toast === "function") toast(m); }
 
@@ -849,7 +854,7 @@ function tickLoop() {
   // ticks: faster when closer; pitch rises as you face the door
   if (ticksOn && !G.arrived && !SPEAKING && now + 100 >= nextTick) {
     if (nextTick < now - 50) nextTick = now;                       // after a pause (speech), start again straight away
-    beep(pitchFor(rb), 0.07, 0.6, Math.max(0, (nextTick - now) / 1000), "triangle");
+    beep(pitchFor(rb), 0.07, 0.6, Math.max(0, (nextTick - now) / 1000), "triangle", "tick " + Math.round(rb) + "deg " + dist.toFixed(1) + "m gap" + tickGap(dist));
     nextTick += tickGap(dist);
   }
   // spoken hints: on distance bands and every 15 s
