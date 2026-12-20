@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-5";
+const BUILD = "device-6";
 const $ = id => document.getElementById(id);
 const STORE = "waychain-sessions-v1", PREFS = "waychain-prefs-v1";
 const prefs = Object.assign({ speech: "app", stride_scale: 1, stride_scale_n: 0 }, JSON.parse(localStorage.getItem(PREFS) || "{}"));
@@ -322,7 +322,6 @@ function say(text, interrupt = true, onDone) {
     const L = $("gLive"); L.textContent = ""; setTimeout(() => { L.textContent = text; }, 60);
     rec("said", [Date.now(), text, "voiceover"]); return;
   }
-  if (sayClips(text, interrupt, onDone)) return;   // recorded voice through the tick engine (works on silent)
   if (!("speechSynthesis" in window)) return;
   const busy = speechSynthesis.speaking || speechSynthesis.pending;
   if (interrupt) { SAY_GEN++; SAY_AT = 0; if (busy) speechSynthesis.cancel(); }
@@ -506,7 +505,7 @@ function afterPermission() {
     S.started = true; S.startT = Date.now();
   }
   logEv("permissions", JSON.stringify(S.perm));
-  if (!S.silentReminded) { S.silentReminded = true; setTimeout(() => say("If you can't hear ticks, turn the volume up.", false), 400); }
+  if (!S.silentReminded) { S.silentReminded = true; setTimeout(() => say("If you can't hear ticks, turn off silent mode and turn the volume up.", false), 400); }
 }
 // first tap anywhere unlocks sound and asks for compass and motion
 document.addEventListener("click", function firstTap() { document.removeEventListener("click", firstTap, true); startSensors(); }, true);
@@ -564,7 +563,7 @@ function whereWords(me, d) {   // "ahead on your left" with a compass; "to the n
 // spoken from recorded clips (Piper TTS voice "cori", public domain; app/voice.json, made by scripts/76_voice_clips.py)
 // played through the tick sound engine. Any sentence with a word that has no clip falls back to the phone's voice.
 const VOICE = { clips: null, bufs: new Map(), srcs: [], gen: 0, endT: 0, pending: 0 };
-fetch("voice.json?v=1").then(r => r.json()).then(j => { VOICE.clips = j.clips; logEv("voice_loaded", Object.keys(j.clips).length); }).catch(e => logEv("voice_load_failed", String(e)));
+// recorded voice switched off 2026-12-20 (user preferred the phone's own voice); clips not loaded
 const vnorm = s => s.toLowerCase().replace(/&/g, " and ").replace(/[\u2019']/g, "").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/_/g, " ").replace(/\s+/g, " ").trim();
 function numKeys(n) {   // 837 -> 800, and, 37 ; 1032 -> 1000, and, 32
   const out = []; if (n >= 10000) return null;
