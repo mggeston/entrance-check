@@ -5,7 +5,13 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-7";
+const BUILD = "device-8";
+// Two areas, each with its own data files. Chosen by ?area=ely in the link, else the last area used, else St Albans;
+// the first GPS fix switches to the other area if you are clearly there (see areaCheck in the map code).
+const AREAS = { stalbans: { name: "St Albans", guide: "guide_data.json", doors: "entrances.geojson", lat: 51.7525, lon: -0.3386 },
+                ely: { name: "Ely", guide: "guide_data_ely.json", doors: "entrances_ely.geojson", lat: 52.3985, lon: 0.2635 } };
+const AREA = (() => { const q = new URLSearchParams(location.search).get("area"), s = localStorage.getItem("waychain-area");
+  if (q && AREAS[q]) { localStorage.setItem("waychain-area", q); return q; } return AREAS[s] ? s : "stalbans"; })();
 const $ = id => document.getElementById(id);
 const STORE = "waychain-sessions-v1", PREFS = "waychain-prefs-v1";
 const prefs = Object.assign({ speech: "app", stride_scale: 1, stride_scale_n: 0 }, JSON.parse(localStorage.getItem(PREFS) || "{}"));
@@ -20,7 +26,7 @@ const S = { started: false, gps: null, heading: null, headAcc: null, steps: 0, l
 
 // ---------------------------------------------------------------- geometry
 let GD = null, O = null, grid = new Map(), CELL = 25;
-fetch("guide_data.json", { cache: "no-cache" }).then(r => r.json()).then(d => {
+fetch(AREAS[AREA].guide, { cache: "no-cache" }).then(r => r.json()).then(d => {
   GD = d; O = d.origin;
   d.buildings.forEach((ring, i) => {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -370,7 +376,7 @@ function idbPut(s) { if (!DB) return; const st = () => DB.transaction("sessions"
   try { st().put(s); } catch (e) { try { st().put(JSON.parse(JSON.stringify(s))); } catch (e2) { toast2("Could not save: please export sessions"); } } }
 function loadAll() { return { sessions: ALL }; }
 function newSession() {
-  SES = { id: "s" + Date.now(), started: new Date().toISOString(), app: "waychain-device", version: 2, build: BUILD, ua: navigator.userAgent,
+  SES = { id: "s" + Date.now(), started: new Date().toISOString(), app: "waychain-device", version: 2, build: BUILD, area: AREA, ua: navigator.userAgent,
           stride_m: prefs.stride, stride_calibrated: prefs.stride_calibrated, attempts: [], at_door: [], calibrations: [], free: { gps: [], step: [], hd: [], est: [], acc: [], rot: [], ev: [] } };
   persist();
 }
@@ -832,12 +838,12 @@ function mapBtnState() { const b = $("dMapBtn"); if (b) b.hidden = !!(G.active |
 setInterval(() => { const l = $("dLed"); if (!l) return; l.className = "led " + (G.active ? (PF.ready() ? "guiding" : "finding") : DEV.state === "pick" ? "pick" : ""); mapBtnState(); }, 300);
 
 // ================================================================ screens
-function showDevice() { $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("devScreen").classList.add("on"); $("devScreen").removeAttribute("aria-hidden"); closeCard(); setTimeout(() => $("dMain").focus(), 50); }
+function showDevice(intro) { $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("devScreen").classList.add("on"); $("devScreen").removeAttribute("aria-hidden"); closeCard(); setTimeout(() => $(intro ? "dIntro" : "dMain").focus(), 50); }
 function showMap() { $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); }
 bindButton($("dMain"), "MAIN"); bindButton($("dNext"), "NEXT"); bindButton($("dBack"), "BACK");
 
 // ---- map: vector map (sharp at every zoom, rotates with two fingers). OpenStreetMap data via OpenFreeMap.
-const map = new maplibregl.Map({ container: "map", style: "https://tiles.openfreemap.org/styles/liberty", center: [-0.3386, 51.7525], zoom: 17, minZoom: 12, maxZoom: 22,
+const map = new maplibregl.Map({ container: "map", style: "https://tiles.openfreemap.org/styles/liberty", center: [AREAS[AREA].lon, AREAS[AREA].lat], zoom: 17, minZoom: 12, maxZoom: 22,
   pitchWithRotate: false, touchPitch: false, maxPitch: 0, attributionControl: { compact: true } });
 map.touchZoomRotate.enableRotation(); map.dragRotate.enable(); map.keyboard.enable();
 map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: false }), "top-left");   // compass: tap to turn north up again
@@ -916,7 +922,7 @@ map.on("click", closeCard);
 $("cGuide").onclick = () => {
   startSensors();                                         // must be first in the tap (iPhone permission pop-up)
   const d = sel && doorsList().find(x => x.id === sel.properties.id); if (!d) return;
-  showDevice(); DEV.state = "guiding"; startGuide(d);
+  showDevice(true); DEV.state = "guiding"; startGuide(d);
 };
 
 // ---- settings and export
@@ -935,15 +941,26 @@ $("sSpeech").onclick = () => { prefs.speech = prefs.speech === "voiceover" ? "ap
 const exName = () => `waychain-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
 const exText = () => { persist(); return JSON.stringify(Object.assign({ exported_at: new Date().toISOString(), build: BUILD, private: "contains location data - do not publish" }, loadAll())); };
 function download() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([exText()], { type: "application/json" })); a.download = exName(); document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000); }
-$("sExport").onclick = async () => {
+$("sExport").onclick = $("dExport").onclick = async () => {
   const file = new File([exText()], exName(), { type: "application/json" });
   if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waychain sessions" }); } catch (e) {} } else download();
 };
 $("sClear").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone.")) return;
   ALL = []; if (DB) DB.transaction("sessions", "readwrite").objectStore("sessions").clear(); SES = null; newSession(); sessStat(); };
 
+// Export button on the device: shown once guiding has stopped and something was recorded
+function exportBtnState() { const has = SES && ((SES.attempts || []).length || (SES.at_door || []).length);
+  $("dExport").hidden = !(has && !G.active && DEV.state !== "pick"); }
+setInterval(exportBtnState, 500);
+// First GPS fix: if you are clearly in the other area, switch to it (once)
+let areaChecked = false;
+setInterval(() => { if (areaChecked || !S.gps || G.active) return; areaChecked = true;
+  const dist = k => Math.hypot((S.gps.lat - AREAS[k].lat) * 110540, (S.gps.lon - AREAS[k].lon) * 111320 * Math.cos(S.gps.lat * Math.PI / 180));
+  const best = Object.keys(AREAS).sort((a, b) => dist(a) - dist(b))[0];
+  if (best !== AREA && dist(best) < 15000 && dist(AREA) > 15000) { localStorage.setItem("waychain-area", best); logEv("area_switch", best); persist(); location.reload(); } }, 1000);
+
 // ---- load data
-fetch("entrances.geojson", { cache: "no-cache" }).then(r => r.json()).then(fc => {
+fetch(AREAS[AREA].doors, { cache: "no-cache" }).then(r => r.json()).then(fc => {
   features = fc.features.filter(f => (f.properties.version || "v2") === "v2");
   const go = () => { if (!GD) { setTimeout(go, 200); return; } drawPins(); };
   go();

@@ -80,6 +80,9 @@
   #dMapBtn { position:absolute; top:max(14px, env(safe-area-inset-top)); left:14px; z-index:2; min-width:48px; min-height:48px; padding:0 18px; border-radius:24px;
              border:2px solid #36393c; background:#fff; color:#1b1d21; font:600 17px/1 -apple-system, system-ui, sans-serif; }
   #dMapBtn[hidden] { display:none; }
+  #dExport { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(18px + env(safe-area-inset-bottom)); z-index:2; min-height:52px; padding:0 22px; border-radius:26px;
+             border:none; background:#1a7f37; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
+  #dExport[hidden] { display:none; }
   #dKey { position:fixed; inset:0; z-index:2600; display:none; background:rgba(20,22,24,.55); align-items:flex-end; justify-content:center; }
   #dKey.open { display:flex; }
   #dKey .box { background:#fff; color:#1b1d21; width:min(560px, 100%); max-height:88vh; overflow:auto; border-radius:18px 18px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom));
@@ -116,6 +119,7 @@
   </div>
 </div>
 <div id="devScreen" aria-hidden="true" aria-label="Waychain device">
+  <h2 id="dIntro" class="sr" tabindex="-1">Guiding has started. How to use it. Hold your phone flat in front of you, screen up. Ticks: a higher tick means you are facing more towards the door, and faster ticks mean you are getting closer. The buttons, from top to bottom: Next, the Main button, Back. Press Main once to hear the door's name, distance and direction. Press Main twice quickly to hear which way the door is, as a clock direction. Only when you are actually at the door, press Next three times quickly, then press Main to save. If you just want to stop guiding, hold Main for a second and a half. When you are done, press Export session data and send it to Maggie on WhatsApp.</h2>
   <div class="dev">
     <div class="shadow" aria-hidden="true"></div>
     <div class="antenna" aria-hidden="true"><div class="collar"></div></div>
@@ -132,6 +136,7 @@
   </div>
   <button id="dKeyBtn" aria-haspopup="dialog">Button key</button>
   <button id="dMapBtn">Map</button>
+  <button id="dExport" hidden>Export session data</button>
 </div>
 <div id="dKey" role="dialog" aria-modal="true" aria-labelledby="dKeyTitle">
   <div class="box">
@@ -177,6 +182,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=9"></script>
+<script src="waychain.js?v=10"></script>
 </body>
 </html>
