@@ -211,7 +211,8 @@ async function afterPermission() {
     S.started = true; newSession();
   }
   await keepAwake();
-  beep(880, 0.12); setTimeout(() => say("Sound check. If you can hear this, sound is working."), 200);
+  beep(880, 0.12); setTimeout(() => say("Sound check. You should hear ticks next, going from low to high."), 200);
+  setTimeout(() => { wakeAudio(); [500, 700, 900, 1100, 1300].forEach((f, i) => beep(f, 0.07, 0.6, i * 0.35, "triangle")); }, 4200);
   refreshStatus();
 }
 async function keepAwake() { try { if ("wakeLock" in navigator) { S.wake = await navigator.wakeLock.request("screen"); } } catch (e) {} }
@@ -532,9 +533,14 @@ const PF = {
 };
 
 // ---------------------------------------------------------------- audio
-function beep(f, dur, vol = 0.25, when = 0) {
-  if (!AC) return; const t0 = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
-  o.frequency.value = f; o.type = "sine"; g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.005); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+function wakeAudio() { try { if (AC && AC.state !== "running") AC.resume(); } catch (e) {}
+  try { if (silentEl && silentEl.paused) { const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); } } catch (e) {} }
+["touchend", "click", "keydown"].forEach(ev => document.addEventListener(ev, wakeAudio, { passive: true, capture: true }));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) wakeAudio(); });
+function beep(f, dur, vol = 0.25, when = 0, type = "sine") {
+  if (!AC) return; if (AC.state !== "running") { wakeAudio(); S.audioHiccups = (S.audioHiccups || 0) + 1; }
+  const t0 = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
+  o.frequency.value = f; o.type = type; g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.005); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
   o.connect(g).connect(AC.destination); o.start(t0); o.stop(t0 + dur + 0.02);
 }
 function chime() { beep(660, 0.25, 0.3, 0); beep(880, 0.25, 0.3, 0.18); beep(1320, 0.5, 0.3, 0.36); }
@@ -551,6 +557,7 @@ function say(text, interrupt = true) {
   if (!("speechSynthesis" in window)) return;
   if (interrupt) speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text); if (voice) u.voice = voice; u.lang = "en-GB"; u.rate = 1.05;
+  u.onend = u.onerror = wakeAudio;
   speechSynthesis.speak(u); if (G.active) rec("said", [Date.now(), text]);
 }
 
@@ -821,12 +828,12 @@ function tickLoop() {
   const R = route(d, e), dist = R.dist;
   const rb = S.heading == null ? 0 : norm180(R.brg - S.heading);   // ticks' pitch: highest when facing the way to walk
   $("gDist").textContent = `${Math.round(dist)} m`;
-  $("gDir").textContent = `${S.heading == null ? "direction unknown" : "facing " + Math.round(Math.abs(rb)) + "° off the way to walk"} · position ±${Math.round(e.sd)} m · ${Math.round(PF.stepsSinceReset)} steps since last reset${S.headSrc && S.headSrc !== "compass" ? " · direction from " + S.headSrc : ""}`;
+  $("gDir").textContent = `${AC && AC.state !== "running" ? "SOUND " + AC.state.toUpperCase() + " – tap screen · " : ""}${S.heading == null ? "direction unknown" : "facing " + Math.round(Math.abs(rb)) + "° off the way to walk"} · position ±${Math.round(e.sd)} m · ${Math.round(PF.stepsSinceReset)} steps since last reset${S.headSrc && S.headSrc !== "compass" ? " · direction from " + S.headSrc : ""}`;
   if (now - (G.lastEstRec || 0) > 1000) { G.lastEstRec = now; rec("est", [now, +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]); }
   // ticks: faster when closer; pitch rises as you face the door
   if (ticksOn && now >= nextTick && !G.arrived) {
     const facing = 1 - Math.abs(rb) / 180;
-    beep(400 + 900 * facing * facing, 0.035, 0.22);
+    beep(400 + 900 * facing * facing, 0.07, 0.6, 0, "triangle");
     nextTick = now + Math.max(130, Math.min(1500, 90 + dist * 45));
   }
   // spoken hints: on distance bands and every 15 s
