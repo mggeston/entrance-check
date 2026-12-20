@@ -211,8 +211,9 @@ async function afterPermission() {
     S.started = true; newSession();
   }
   await keepAwake();
-  beep(880, 0.12); setTimeout(() => say("Sound check. You should hear ticks next, going from low to high."), 200);
-  setTimeout(() => { wakeAudio(); [500, 700, 900, 1100, 1300].forEach((f, i) => beep(f, 0.07, 0.6, i * 0.35, "triangle")); }, 4200);
+  beep(880, 0.12);
+  const sample = () => { try { if (AC && AC.state !== "running") AC.resume(); } catch (e) {} [150, 90, 48, 18, 0].forEach((ang, i) => beep(pitchFor(ang), 0.07, 0.6, 0.25 + i * 0.35, "triangle")); };
+  setTimeout(() => say("Sound check. You should hear ticks next, going from low to high.", true, sample), 200);
   refreshStatus();
 }
 async function keepAwake() { try { if ("wakeLock" in navigator) { S.wake = await navigator.wakeLock.request("screen"); } } catch (e) {} }
@@ -533,10 +534,10 @@ const PF = {
 };
 
 // ---------------------------------------------------------------- audio
-function wakeAudio() { try { if (AC && AC.state !== "running") AC.resume(); } catch (e) {}
-  try { if (silentEl && silentEl.paused) { const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); } } catch (e) {} }
-["touchend", "click", "keydown"].forEach(ev => document.addEventListener(ev, wakeAudio, { passive: true, capture: true }));
-document.addEventListener("visibilitychange", () => { if (!document.hidden) wakeAudio(); });
+// Restart the tone engine only when nothing is being spoken (never touch the silent audio track here:
+// starting it while speech plays cuts the speech off on iPhone).
+function wakeAudio() { if (SPEAKING) return; try { if (AC && AC.state !== "running") AC.resume(); } catch (e) {} }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(wakeAudio, 300); });
 function beep(f, dur, vol = 0.25, when = 0, type = "sine") {
   if (!AC) return; if (AC.state !== "running") { wakeAudio(); S.audioHiccups = (S.audioHiccups || 0) + 1; }
   const t0 = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
@@ -548,7 +549,10 @@ let voice = null;
 function pickVoice() { const v = speechSynthesis.getVoices(); voice = v.find(x => x.lang === "en-GB") || v.find(x => x.lang && x.lang.startsWith("en")) || null; }
 if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 function fixUnits(t) { return t.replace(/\b1 metres\b/g, "1 metre"); }
-function say(text, interrupt = true) {
+let SPEAKING = false, speakUntil = 0; const UTTS = [];   // keep utterances referenced (iOS drops onend otherwise)
+function speechDone() { if (speechSynthesis.speaking || speechSynthesis.pending) return; SPEAKING = false; setTimeout(() => { wakeAudio(); nextTick = 0; }, 250); }
+setInterval(() => { if (SPEAKING && Date.now() > speakUntil && !speechSynthesis.speaking) speechDone(); }, 500);   // safety net if iOS never reports the end
+function say(text, interrupt = true, onDone) {
   text = fixUnits(text);
   if (prefs.speech === "voiceover") {     // VoiceOver reads it, so the two voices don't talk over each other
     const L = $("gLive"); L.textContent = ""; setTimeout(() => { L.textContent = text; }, 60);
@@ -557,7 +561,9 @@ function say(text, interrupt = true) {
   if (!("speechSynthesis" in window)) return;
   if (interrupt) speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text); if (voice) u.voice = voice; u.lang = "en-GB"; u.rate = 1.05;
-  u.onend = u.onerror = wakeAudio;
+  u.onend = u.onerror = () => { UTTS.splice(UTTS.indexOf(u), 1); speechDone(); if (onDone) { const f = onDone; onDone = null; f(); } };
+  if (onDone) setTimeout(() => { if (onDone) { const f = onDone; onDone = null; f(); } }, 1500 + text.length * 75);   // if iOS never reports the end
+  SPEAKING = true; speakUntil = Math.max(speakUntil, Date.now()) + 1500 + text.length * 75; UTTS.push(u);
   speechSynthesis.speak(u); if (G.active) rec("said", [Date.now(), text]);
 }
 
@@ -806,9 +812,15 @@ function turnWords(rb) {
   const a = Math.abs(rb), s = rb < 0 ? "left" : "right";
   if (a <= 30) return ""; if (a <= 60) return `Turn a little to your ${s}. `; if (a <= 135) return `Turn a quarter turn to your ${s}. `; return "Turn around. ";
 }
+// Pitch for how far you are facing away from the way to walk: 0° = 1760 Hz down to 180° = 220 Hz (three octaves),
+// on a musical (logarithmic) scale and curved so that small turns near straight ahead change the pitch the most.
+function pitchFor(rb) { const t = Math.pow(Math.min(180, Math.abs(rb)) / 180, 0.7); return 1760 * Math.pow(220 / 1760, t); }
+// Tick speed: a step quicker for every 2 metres closer over the last 30 metres. 30 m or more: about 2 ticks a
+// second; under 2 m: about 8 a second. Each 2 m step is the same proportion quicker, so every step is noticeable.
+function tickGap(dist) { const band = Math.max(0, Math.min(15, Math.floor(dist / 2))); return Math.round(120 * Math.pow(480 / 120, band / 15)); }
 function hint(force) {
   const d = G.door, e = PF.est(), dist = Math.hypot(d.x - e.x, d.y - e.y);
-  say(`${d.name}, ${Math.round(dist)} metres.`); G.lastHint = Date.now(); rec("hint", [Date.now(), +dist.toFixed(1), S.heading == null ? null : Math.round(S.heading)]);
+  say(`${d.name}, ${Math.round(dist)} metres.`, !!force); G.lastHint = Date.now(); rec("hint", [Date.now(), +dist.toFixed(1), S.heading == null ? null : Math.round(S.heading)]);
 }
 // Turn coaching: uses the phone's facing direction live while the walker turns on the spot
 function turnCoach(rb, now) {
@@ -831,10 +843,10 @@ function tickLoop() {
   $("gDir").textContent = `${AC && AC.state !== "running" ? "SOUND " + AC.state.toUpperCase() + " – tap screen · " : ""}${S.heading == null ? "direction unknown" : "facing " + Math.round(Math.abs(rb)) + "° off the way to walk"} · position ±${Math.round(e.sd)} m · ${Math.round(PF.stepsSinceReset)} steps since last reset${S.headSrc && S.headSrc !== "compass" ? " · direction from " + S.headSrc : ""}`;
   if (now - (G.lastEstRec || 0) > 1000) { G.lastEstRec = now; rec("est", [now, +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]); }
   // ticks: faster when closer; pitch rises as you face the door
-  if (ticksOn && now >= nextTick && !G.arrived) {
-    const facing = 1 - Math.abs(rb) / 180;
-    beep(400 + 900 * facing * facing, 0.07, 0.6, 0, "triangle");
-    nextTick = now + Math.max(130, Math.min(1500, 90 + dist * 45));
+  if (ticksOn && !G.arrived && !SPEAKING && now + 100 >= nextTick) {
+    if (nextTick < now - 50) nextTick = now;                       // after a pause (speech), start again straight away
+    beep(pitchFor(rb), 0.07, 0.6, Math.max(0, (nextTick - now) / 1000), "triangle");
+    nextTick += tickGap(dist);
   }
   // spoken hints: on distance bands and every 15 s
   const band = dist > 20 ? 99 : dist > 10 ? 20 : dist > 5 ? 10 : 5;
@@ -848,7 +860,7 @@ function tickLoop() {
 function arrive(why) {
   G.arrived = true; const d = G.door, e = PF.est();
   const rb = S.heading == null ? 0 : norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
-  chime(); setTimeout(() => say(`Arrived at ${d.name}. Ask your helper to record the result on the screen.`), 900);
+  chime(); setTimeout(() => say(`Arrived at ${d.name}. Ask your helper to record the result on the screen.`, false), 900);
   const [la, lo] = xy2ll(e.x, e.y);
   G.att.meta.arrival = { t: new Date().toISOString(), why, est: { x: +e.x.toFixed(2), y: +e.y.toFixed(2), lat: +la.toFixed(7), lon: +lo.toFixed(7), sd: +e.sd.toFixed(2) },
                          est_to_map_door_m: +Math.hypot(d.x - e.x, d.y - e.y).toFixed(2), est_along_m: +alongOf(d, e).toFixed(2), est_out_m: +sideOf(d, e).toFixed(2),
@@ -1044,5 +1056,5 @@ $("gClearSess").onclick = () => { if (!confirm("Delete all recorded sessions on 
   ALL = []; localStorage.removeItem(STORE); if (DB) DB.transaction("sessions", "readwrite").objectStore("sessions").clear();
   SES = null; if (S.started) newSession(); sessStat(); };
 
-window.WaychainGuide = { CORNER_LOG, buildCorners, cornerCheck, get CORNERS() { return CORNERS; }, clockOf, findPath, getPath, route, strideNow, strideSource, learnStride, idbReady, loadAll, shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
+window.WaychainGuide = { pitchFor, tickGap, get SPEAKING() { return SPEAKING; }, CORNER_LOG, buildCorners, cornerCheck, get CORNERS() { return CORNERS; }, clockOf, findPath, getPath, route, strideNow, strideSource, learnStride, idbReady, loadAll, shopsSide, gpsMotion, CMP, facingCheck, streetNear, PF, S, prefs, ll2xy, xy2ll, inBuilding, get GD() { return GD; }, startGuide, doorsList, onStep, onGps, setHeading };
 })();
