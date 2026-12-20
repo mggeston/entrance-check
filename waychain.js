@@ -737,12 +737,17 @@ function showDevice() { $("mapScreen").setAttribute("aria-hidden", "true"); $("m
 function showMap() { $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); }
 bindButton($("dMain"), "MAIN"); bindButton($("dNext"), "NEXT"); bindButton($("dBack"), "BACK");
 
-// ---- map
-const map = L.map("map", { zoomControl: false, maxZoom: 21 }).setView([51.7525, -0.3386], 17);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxNativeZoom: 19, maxZoom: 21, attribution: "© OpenStreetMap contributors" }).addTo(map);
-document.querySelector("#map .leaflet-tile-pane").setAttribute("aria-hidden", "true");
-const pins = {}; let sel = null, meDot = null, meRing = null, centred = false;
-const COL = { green: "#1a7f37", orange: "#b06d00", red: "#c4302b", high: "#1a7f37", medium: "#b06d00", low: "#c4302b" };
+// ---- map: vector map (sharp at every zoom, rotates with two fingers). OpenStreetMap data via OpenFreeMap.
+const map = new maplibregl.Map({ container: "map", style: "https://tiles.openfreemap.org/styles/liberty", center: [-0.3386, 51.7525], zoom: 17, minZoom: 12, maxZoom: 22,
+  pitchWithRotate: false, touchPitch: false, maxPitch: 0, attributionControl: { compact: true } });
+map.touchZoomRotate.enableRotation(); map.dragRotate.enable(); map.keyboard.enable();
+map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: false }), "top-left");   // compass: tap to turn north up again
+map.getCanvas().setAttribute("aria-hidden", "true");
+const pins = {}; let sel = null, meDot = null, centred = false, styleReady = false;
+map.on("load", () => { styleReady = true;
+  map.addSource("acc", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "acc", type: "fill", source: "acc", paint: { "fill-color": "#0a5bd3", "fill-opacity": 0.1 } });
+  map.addLayer({ id: "acc-line", type: "line", source: "acc", paint: { "line-color": "#0a5bd3", "line-width": 1 } }); });
 function pinLabel(f) {
   const p = f.properties, d = GD && GD.doors[p.id], me = whereAmI();
   if (!d || !me) return p.name;
@@ -750,11 +755,11 @@ function pinLabel(f) {
 }
 function drawPins() {
   features.forEach(f => {
-    const p = f.properties, col = p.method === "survey" ? "#111" : (COL[p.confidence_colour || p.confidence_level] || "#555");
-    const m = L.marker([f.geometry.coordinates[1], f.geometry.coordinates[0]], { keyboard: true, title: "",
-      icon: L.divIcon({ className: "pin", iconSize: [22, 22], iconAnchor: [11, 11], html: `<span style="background:${col}"></span>` }) }).addTo(map);
-    m.on("click", ev => { L.DomEvent.stopPropagation(ev); openCard(f); });
-    const el = m.getElement(); el.setAttribute("role", "button"); el.setAttribute("aria-label", p.name);
+    const p = f.properties, el = document.createElement("div");
+    el.className = "pin"; el.setAttribute("role", "button"); el.tabIndex = 0; el.setAttribute("aria-label", p.name); el.innerHTML = "<span></span>";
+    const open = ev => { ev.stopPropagation(); openCard(f); };
+    el.addEventListener("click", open); el.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(ev); } });
+    const m = new maplibregl.Marker({ element: el }).setLngLat(f.geometry.coordinates).addTo(map); el.setAttribute("aria-label", p.name);
     pins[p.id] = { m, f, el };
   });
   refreshPins(true);
@@ -766,18 +771,18 @@ function refreshPins(force) {
   const list = Object.values(pins).map(q => { const d = GD.doors[q.f.properties.id]; return { q, dist: d ? Math.hypot(d.x - me.x, d.y - me.y) : 1e9 }; }).sort((a, b) => a.dist - b.dist);
   list.forEach(({ q }) => q.el.setAttribute("aria-label", pinLabel(q.f)));
   const order = list.map(x => x.q.f.properties.id).join(",");
-  if (force || order !== lastOrder) { lastOrder = order; const pane = map.getPane("markerPane"); list.forEach(({ q }) => pane.appendChild(q.el)); }
+  if (list.length && (force || order !== lastOrder)) { lastOrder = order; const pane = list[0].q.el.parentNode; list.forEach(({ q }) => pane.appendChild(q.el)); }
   if (sel) $("cMeta").textContent = pinLabel(sel).split(", ").slice(1).join(", ");
 }
+function ring(lat, lon, r) { const pts = []; for (let k = 0; k <= 48; k++) { const a = k / 48 * 2 * Math.PI; pts.push([lon + r * Math.sin(a) / (111320 * Math.cos(lat * Math.PI / 180)), lat + r * Math.cos(a) / 110540]); } return pts; }
 function drawMe() {
   let ll = null, acc = null;
   if (PF.ready()) { const e = PF.est(); ll = xy2ll(e.x, e.y); acc = e.sd; } else if (S.gps) { ll = [S.gps.lat, S.gps.lon]; acc = S.gps.acc; }
   if (!ll) return;
-  if (!meDot) { meRing = L.circle(ll, { radius: acc, color: "#0a5bd3", weight: 1, fillOpacity: .08, interactive: false }).addTo(map);
-    meDot = L.circleMarker(ll, { radius: 8, color: "#fff", weight: 3, fillColor: "#0a5bd3", fillOpacity: 1, interactive: false }).addTo(map);
-    [meRing, meDot].forEach(x => x.getElement && x.getElement() && x.getElement().setAttribute("aria-hidden", "true")); }
-  else { meDot.setLatLng(ll); meRing.setLatLng(ll).setRadius(acc); }
-  if (!centred) { centred = true; map.setView(ll, 18); }
+  if (!meDot) { const el = document.createElement("div"); el.className = "me"; el.setAttribute("aria-hidden", "true"); meDot = new maplibregl.Marker({ element: el }).setLngLat([ll[1], ll[0]]).addTo(map); }
+  else meDot.setLngLat([ll[1], ll[0]]);
+  if (styleReady) map.getSource("acc").setData({ type: "Feature", geometry: { type: "Polygon", coordinates: [ring(ll[0], ll[1], Math.max(acc, 1))] } });
+  if (!centred) { centred = true; map.jumpTo({ center: [ll[1], ll[0]], zoom: 18.5 }); }
 }
 setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); refreshPins(false); } }, 2000);
 function openCard(f) {
@@ -819,5 +824,5 @@ fetch("entrances.geojson", { cache: "no-cache" }).then(r => r.json()).then(fc =>
 }).catch(e => toast("Could not load the door estimates"));
 
 window.Waychain = { PF, S, G: () => G, DEV, pitchFor, tickGap, get SPEAKING() { return SPEAKING; }, doorsList, nearest, startGuide, onStep, onGps, ll2xy, xy2ll, prefs, idbReady, loadAll, persist,
-  strideNow, pullTo, atDoorConfirmed, _testStopLoop: () => { clearInterval(loop); loop = null; }, _testAudio: () => AC, get GD() { return GD; }, mainClick, mainDouble, mainHold, move, atDoorStart, P, pressDown, pressUp, CORNER_LOG };
+  strideNow, pullTo, atDoorConfirmed, _testStopLoop: () => { clearInterval(loop); loop = null; }, _testAudio: () => AC, map, get GD() { return GD; }, mainClick, mainDouble, mainHold, move, atDoorStart, P, pressDown, pressUp, CORNER_LOG };
 })();

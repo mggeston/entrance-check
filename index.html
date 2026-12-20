@@ -6,15 +6,19 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#1b1d21">
 <title>Waychain</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="">
 <style>
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html, body { margin:0; height:100%; overflow:hidden; font:17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:#1b1f24; background:#1b1d21; }
   #mapScreen, #map { position:absolute; inset:0; }
-  .leaflet-control-attribution { font-size:10px; }
-  .pin { display:flex !important; align-items:center; justify-content:center; }
-  .pin span { width:16px; height:16px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.45); }
+  .maplibregl-ctrl-attrib { font-size:10px; }
+  .maplibregl-ctrl-top-left { top:env(safe-area-inset-top); left:env(safe-area-inset-left); }
+  .maplibregl-ctrl-group button { width:44px; height:44px; }
+  .pin { width:28px; height:28px; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+  .pin span { width:16px; height:16px; border-radius:50%; background:#c4302b; border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.45); }
   .pin.sel span { width:22px; height:22px; outline:3px solid #f2c200; }
+  .pin:focus-visible { outline:3px solid #0a5bd3; border-radius:50%; }
+  .me { width:18px; height:18px; border-radius:50%; background:#0a5bd3; border:3px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.35); pointer-events:none; }
   #btnSettings { position:absolute; z-index:1000; right:calc(10px + env(safe-area-inset-right)); top:calc(10px + env(safe-area-inset-top)); width:48px; height:48px;
                  border-radius:24px; border:1px solid #d9dde3; background:#fff; font-size:22px; box-shadow:0 1px 4px rgba(0,0,0,.2); }
   #card { position:absolute; z-index:1001; left:0; right:0; bottom:0; background:#fff; border-radius:18px 18px 0 0; box-shadow:0 -2px 14px rgba(0,0,0,.2);
@@ -99,7 +103,7 @@
 </div>
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-<script src="waychain.js?v=1"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
+<script src="waychain.js?v=2"></script>
 </body>
 </html>
