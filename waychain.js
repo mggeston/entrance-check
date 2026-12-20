@@ -5,12 +5,13 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-10";
-// Two areas, each with its own data files. Chosen by ?area=ely in the link, else the last area used, else St Albans;
-// the first GPS fix switches to the other area if you are clearly there (see areaCheck in the map code).
+const BUILD = "device-11";
+// Two areas. The map always shows the doors of both. Guidance data (buildings, streets) is loaded for one area at a time:
+// chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
+// guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
 const AREAS = { stalbans: { name: "St Albans", guide: "guide_data.json", doors: "entrances.geojson", lat: 51.7525, lon: -0.3386 },
                 ely: { name: "Ely", guide: "guide_data_ely.json", doors: "entrances_ely.geojson", lat: 52.3985, lon: 0.2635 } };
-const AREA = (() => { const q = new URLSearchParams(location.search).get("area"), s = localStorage.getItem("waychain-area");
+let AREA = (() => { const q = new URLSearchParams(location.search).get("area"), s = localStorage.getItem("waychain-area");
   if (q && AREAS[q]) { localStorage.setItem("waychain-area", q); return q; } return AREAS[s] ? s : "stalbans"; })();
 const $ = id => document.getElementById(id);
 const STORE = "waychain-sessions-v1", PREFS = "waychain-prefs-v1";
@@ -26,8 +27,13 @@ const S = { started: false, gps: null, heading: null, headAcc: null, steps: 0, l
 
 // ---------------------------------------------------------------- geometry
 let GD = null, O = null, grid = new Map(), CELL = 25;
-fetch(AREAS[AREA].guide, { cache: "no-cache" }).then(r => r.json()).then(d => {
-  GD = d; O = d.origin;
+let GUIDE_AREA = null, guideLoading = null;
+function loadGuide(ak) {
+  if (GUIDE_AREA === ak && GD) return Promise.resolve();
+  if (guideLoading && guideLoading.ak === ak) return guideLoading.p;
+  const p = fetch(AREAS[ak].guide, { cache: "no-cache" }).then(r => r.json()).then(d => {
+  if (GD && GUIDE_AREA !== ak) { PF.P = null; logEv("area_switch", ak); }   // positions are in the new area's own metres
+  GD = d; O = d.origin; grid = new Map(); GUIDE_AREA = ak; AREA = ak; localStorage.setItem("waychain-area", ak);
   d.buildings.forEach((ring, i) => {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     ring.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
@@ -35,7 +41,10 @@ fetch(AREAS[AREA].guide, { cache: "no-cache" }).then(r => r.json()).then(d => {
       const k = gx + "," + gy; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i);
     }
   });
-});
+  }).finally(() => { if (guideLoading && guideLoading.p === p) guideLoading = null; });
+  guideLoading = { ak, p }; return p;
+}
+loadGuide(AREA);
 const ll2xy = (lat, lon) => [(lon - O.lon) * O.kx, (lat - O.lat) * O.ky];
 const xy2ll = (x, y) => [O.lat + y / O.ky, O.lon + x / O.kx];
 function inPoly(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) c = !c; } return c; }
@@ -865,40 +874,59 @@ map.on("load", () => { styleReady = true;
   }
   ourBuildings(); });
 // Draw the same OpenStreetMap building outlines the door estimates were made from, flat, so every pin sits on its wall.
+let bldFor = null;
 function ourBuildings() {
-  if (!styleReady || map.getSource("osm-bld")) return; if (!GD) { setTimeout(ourBuildings, 200); return; }
+  if (!styleReady || bldFor === GUIDE_AREA) return; if (!GD) { setTimeout(ourBuildings, 200); return; }
+  bldFor = GUIDE_AREA;
   const fc = { type: "FeatureCollection", features: GD.buildings.map(r => ({ type: "Feature", properties: {},
     geometry: { type: "Polygon", coordinates: [r.map(([x, y]) => { const ll = xy2ll(x, y); return [ll[1], ll[0]]; })] } })) };
+  if (map.getSource("osm-bld")) { map.getSource("osm-bld").setData(fc); return; }   // the other area's guidance data was loaded
   map.addSource("osm-bld", { type: "geojson", data: fc });
   const below = map.getLayer("boundary_3") ? "boundary_3" : undefined;
   map.addLayer({ id: "osm-bld-fill", type: "fill", source: "osm-bld", paint: { "fill-color": "#d6cfc7" } }, below);
   map.addLayer({ id: "osm-bld-line", type: "line", source: "osm-bld", paint: { "line-color": "#8c8178", "line-width": ["interpolate", ["linear"], ["zoom"], 16, 0.5, 20, 1.5] } }, below);
 }
-function pinLabel(f) {
-  const p = f.properties, d = GD && GD.doors[p.id], me = whereAmI();
-  if (!d || !me) return p.name;
-  return `${p.name}, ${Math.round(Math.hypot(d.x - me.x, d.y - me.y))} metres, ${whereWords(me, d)}`;
+// Where you are, in latitude/longitude (works in either area, whichever area's guidance data is loaded)
+function myLL() {
+  if (PF.ready() && O) { const e = PF.est(), ll = xy2ll(e.x, e.y); return { lat: ll[0], lon: ll[1] }; }
+  if (S.gps) return { lat: S.gps.lat, lon: S.gps.lon };
+  return null;
 }
+function llDist(a, lat, lon) { return Math.hypot((lat - a.lat) * 110540, (lon - a.lon) * 111320 * Math.cos(a.lat * Math.PI / 180)); }
+function llWhere(a, lat, lon) { const b = bearing(0, 0, (lon - a.lon) * 111320 * Math.cos(a.lat * Math.PI / 180), (lat - a.lat) * 110540);
+  return S.heading == null || !compassLive() ? "to the " + cardOf(b) : sideWords(norm180(b - S.heading)); }
+function distWords(m) { return m < 1000 ? `${Math.round(m)} metres` : `${(m / 1000).toFixed(1)} kilometres`; }
+function pinMeta(f) { const me = myLL(); if (!me) return ""; const [lon, lat] = f.geometry.coordinates; return `${distWords(llDist(me, lat, lon))}, ${llWhere(me, lat, lon)}`; }
+function pinLabel(f) { const m = pinMeta(f); return m ? `${f.properties.name}, ${m}` : f.properties.name; }
 function drawPins() {
   features.forEach(f => {
     const p = f.properties, el = document.createElement("div");
-    el.className = "pin"; el.setAttribute("role", "button"); el.tabIndex = 0; el.setAttribute("aria-label", p.name); el.innerHTML = "<span></span>";
-    const open = ev => { ev.stopPropagation(); openCard(f); };
-    el.addEventListener("click", open); el.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(ev); } });
-    const m = new maplibregl.Marker({ element: el }).setLngLat(f.geometry.coordinates).addTo(map); el.setAttribute("aria-label", p.name);
+    // The pins are for looking at. VoiceOver uses the door list instead (nearest first, wherever the map is).
+    el.className = "pin"; el.setAttribute("aria-hidden", "true"); el.innerHTML = "<span></span>";
+    el.addEventListener("click", ev => { ev.stopPropagation(); openCard(f, false); });
+    const m = new maplibregl.Marker({ element: el }).setLngLat(f.geometry.coordinates).addTo(map);
     pins[p.id] = { m, f, el };
   });
   refreshPins(true);
 }
-// screen readers go through pins in page order, so keep the pins in order: nearest first
-let lastOrder = "";
+// VoiceOver door list: the doors within 800 m of you, nearest first, whatever part of the map is on screen.
+const SR_MAX = 800; let lastOrder = null;
 function refreshPins(force) {
-  const me = whereAmI(); if (!me || !GD) return;
-  const list = Object.values(pins).map(q => { const d = GD.doors[q.f.properties.id]; return { q, dist: d ? Math.hypot(d.x - me.x, d.y - me.y) : 1e9 }; }).sort((a, b) => a.dist - b.dist);
-  list.forEach(({ q }) => q.el.setAttribute("aria-label", pinLabel(q.f)));
-  const order = list.map(x => x.q.f.properties.id).join(",");
-  if (list.length && (force || order !== lastOrder)) { lastOrder = order; const pane = list[0].q.el.parentNode; list.forEach(({ q }) => pane.appendChild(q.el)); }
-  if (sel) $("cMeta").textContent = pinLabel(sel).split(", ").slice(1).join(", ");
+  const box = $("srList"); if (!box) return;
+  const me = myLL();
+  let list = [];
+  if (me) list = features.map(f => ({ f, dist: llDist(me, f.geometry.coordinates[1], f.geometry.coordinates[0]) })).filter(x => x.dist <= SR_MAX).sort((a, b) => a.dist - b.dist);
+  const order = !me ? "none" : list.map(x => x.f.properties.id).join(",");
+  const inList = box.contains(document.activeElement);
+  if (force || (order !== lastOrder && !inList)) {
+    lastOrder = order; box.textContent = "";
+    if (!me) { const t = document.createElement("p"); t.textContent = "Finding your position. The doors near you will be listed here, nearest first."; box.appendChild(t); }
+    else if (!list.length) { const t = document.createElement("p"); t.textContent = "No doors within 800 metres of you."; box.appendChild(t); }
+    list.forEach(({ f }) => { const b = document.createElement("button"); b.className = "sr"; b.dataset.id = f.properties.id;
+      b.addEventListener("click", () => openCard(f, true)); box.appendChild(b); });
+  }
+  box.querySelectorAll("button").forEach(b => { const q = pins[b.dataset.id]; if (q) b.textContent = pinLabel(q.f); });
+  if (sel) { $("cMeta").textContent = pinMeta(sel) || "Finding your position…"; guideLabel(); }
 }
 function ring(lat, lon, r) { const pts = []; for (let k = 0; k <= 48; k++) { const a = k / 48 * 2 * Math.PI; pts.push([lon + r * Math.sin(a) / (111320 * Math.cos(lat * Math.PI / 180)), lat + r * Math.cos(a) / 110540]); } return pts; }
 function drawMe() {
@@ -908,21 +936,42 @@ function drawMe() {
   if (!meDot) { const el = document.createElement("div"); el.className = "me"; el.setAttribute("aria-hidden", "true"); meDot = new maplibregl.Marker({ element: el }).setLngLat([ll[1], ll[0]]).addTo(map); }
   else meDot.setLngLat([ll[1], ll[0]]);
   if (styleReady) map.getSource("acc").setData({ type: "Feature", geometry: { type: "Polygon", coordinates: [ring(ll[0], ll[1], Math.max(acc, 1))] } });
-  if (!centred) { centred = true; map.jumpTo({ center: [ll[1], ll[0]], zoom: 18.5 }); }
+  if (!centred) { centred = true; map.jumpTo({ center: [ll[1], ll[0]], zoom: 18.5 }); }   // once, at the first position fix
 }
-setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); refreshPins(false); } }, 2000);
-function openCard(f) {
-  sel = f; $("cName").textContent = f.properties.name; $("cMeta").textContent = pinLabel(f).split(", ").slice(1).join(", ") || "Finding your position…";
+// if you move the map yourself before your position is found, it is not pulled back to you
+map.on("dragstart", () => { centred = true; }); map.on("zoomstart", e => { if (e.originalEvent) centred = true; });
+setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); refreshPins(false); ourBuildings(); } }, 2000);
+let selViaSR = false;
+function guideLabel() { if (sel) $("cGuide").setAttribute("aria-label", `Guide to ${sel.properties.name}` + (pinMeta(sel) ? `, ${pinMeta(sel)}` : "") + ". Double-tap to start."); }
+function openCard(f, viaSR) {
+  sel = f; selViaSR = !!viaSR; $("cName").textContent = f.properties.name; $("cMeta").textContent = pinMeta(f) || "Finding your position…"; guideLabel();
   Object.values(pins).forEach(q => q.el.classList.toggle("sel", q.f === f));
-  $("card").classList.add("open"); setTimeout(() => $("cGuide").focus(), 50);
+  $("card").classList.add("open");
+  // VoiceOver lands on the Guide button and reads the door's name and distance: the next double-tap starts guiding
+  setTimeout(() => $("cGuide").focus(), viaSR ? 350 : 50);
 }
 function closeCard() { $("card").classList.remove("open"); sel = null; Object.values(pins).forEach(q => q.el.classList.remove("sel")); }
 $("cClose").onclick = closeCard;
 map.on("click", closeCard);
+// VoiceOver: the guide screen's instructions are read first; guiding starts when they end (or at the first button press)
+let pendingStart = null, swallowUntil = 0;
+function introSecs() { const w = ($("dIntro").textContent || "").split(/\s+/).length; return 2 + w / 3; }   // VoiceOver reads about 3 words a second
+function beginNow() { if (!pendingStart) return; const f = pendingStart; pendingStart = null; clearTimeout(f.h); f.go(); }
+["pointerdown", "pointerup", "touchstart", "touchend", "mousedown", "mouseup", "click", "keydown"].forEach(t =>
+  $("devScreen").addEventListener(t, e => {
+    if (pendingStart && e.target.closest && e.target.closest("#dMain, #dNext, #dBack")) { swallowUntil = Date.now() + 800; beginNow(); }
+    if (Date.now() < swallowUntil && e.target.closest && e.target.closest("#dMain, #dNext, #dBack")) { e.stopImmediatePropagation(); e.preventDefault(); }
+  }, true));
 $("cGuide").onclick = () => {
   startSensors();                                         // must be first in the tap (iPhone permission pop-up)
-  const d = sel && doorsList().find(x => x.id === sel.properties.id); if (!d) return;
-  showDevice(true); DEV.state = "guiding"; startGuide(d);
+  if (!sel) return; const f = sel, vo = selViaSR || prefs.speech === "voiceover";
+  const area = Object.keys(AREAS).find(k => DOOR_AREA[f.properties.id] === k) || AREA;
+  loadGuide(area).then(() => {
+    const d = doorsList().find(x => x.id === f.properties.id); if (!d) { toast("No guidance data for this door"); return; }
+    showDevice(true); DEV.state = "guiding";
+    if (!vo) { startGuide(d); return; }
+    pendingStart = { go: () => startGuide(d) }; pendingStart.h = setTimeout(beginNow, introSecs() * 1000);
+  });
 };
 
 // ---- settings and export
@@ -952,27 +1001,19 @@ $("sClear").onclick = () => { if (!confirm("Delete all recorded sessions on this
 function exportBtnState() { const has = SES && ((SES.attempts || []).length || (SES.at_door || []).length);
   $("dExport").hidden = !(has && !G.active && DEV.state !== "pick"); }
 setInterval(exportBtnState, 500);
-// Each area has its own door file. Switch area (reload with ?area=) when you are, or look, clearly in the other one.
+// Guidance data follows where you are: the first GPS fix loads the other area's data if you are clearly there.
+// Moving the map changes nothing (both areas' doors are always on it).
 function areaDist(k, lat, lon) { return Math.hypot((lat - AREAS[k].lat) * 110540, (lon - AREAS[k].lon) * 111320 * Math.cos(lat * Math.PI / 180)); }
-function areaFor(lat, lon) { const best = Object.keys(AREAS).sort((a, b) => areaDist(a, lat, lon) - areaDist(b, lat, lon))[0];
-  return best !== AREA && areaDist(best, lat, lon) < 15000 && areaDist(AREA, lat, lon) > 15000 ? best : null; }
-function switchArea(k, why) { localStorage.setItem("waychain-area", k); logEv("area_switch", k + " (" + why + ")"); persist();
-  const u = new URL(location.href); u.searchParams.set("area", k); location.replace(u.toString()); }
-// First GPS fix: if you are clearly in the other area, switch to it (once), unless you moved the map there yourself this visit
 let areaChecked = false;
-setInterval(() => { if (areaChecked || !S.gps || G.active) return; areaChecked = true;
-  if (sessionStorage.getItem("waychain-area-by-map")) return;
-  const k = areaFor(S.gps.lat, S.gps.lon); if (k) switchArea(k, "gps"); }, 1000);
-// Moving the map to the other area shows that area's doors
-map.on("moveend", () => { if (G.active || $("devScreen").classList.contains("on") || map.getZoom() < 9) return;
-  const c = map.getCenter(), k = areaFor(c.lat, c.lng); if (k) { sessionStorage.setItem("waychain-area-by-map", "1"); switchArea(k, "map"); } });
+setInterval(() => { if (areaChecked || !S.gps || G.active || pendingStart) return; areaChecked = true;
+  const best = Object.keys(AREAS).sort((a, b) => areaDist(a, S.gps.lat, S.gps.lon) - areaDist(b, S.gps.lat, S.gps.lon))[0];
+  if (best !== AREA && areaDist(best, S.gps.lat, S.gps.lon) < 15000) loadGuide(best); }, 1000);
 
-// ---- load data
-fetch(AREAS[AREA].doors, { cache: "no-cache" }).then(r => r.json()).then(fc => {
-  features = fc.features.filter(f => (f.properties.version || "v2") === "v2");
-  const go = () => { if (!GD) { setTimeout(go, 200); return; } drawPins(); };
-  go();
-}).catch(e => toast("Could not load the door estimates"));
+// ---- load data: the doors of every area
+const DOOR_AREA = {};
+Promise.all(Object.keys(AREAS).map(k => fetch(AREAS[k].doors, { cache: "no-cache" }).then(r => r.json()).then(fc =>
+  fc.features.filter(f => (f.properties.version || "v2") === "v2").map(f => { DOOR_AREA[f.properties.id] = k; return f; })).catch(() => [])))
+  .then(lists => { features = [].concat(...lists); if (!features.length) toast("Could not load the door estimates"); drawPins(); });
 
 window.Waychain = { PF, S, G: () => G, DEV, pitchFor, tickGap, get SPEAKING() { return SPEAKING; }, doorsList, nearest, startGuide, onStep, onGps, ll2xy, xy2ll, prefs, idbReady, loadAll, persist,
   strideNow, pullTo, atDoorConfirmed, _testStopLoop: () => { clearInterval(loop); loop = null; }, _testAudio: () => AC, map, get GD() { return GD; }, mainClick, mainDouble, mainHold, move, atDoorStart, P, pressDown, pressUp, CORNER_LOG };

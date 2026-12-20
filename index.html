@@ -96,8 +96,9 @@
 </head>
 <body>
 <div id="mapScreen">
-  <h1 id="srIntro" class="sr" tabindex="-1">Map of doors near you. Swipe right to go through them, nearest first. Each one says its distance. Double-tap a door, then choose Guide.</h1>
-  <div id="map" role="region" aria-label="Doors"></div>
+  <h1 id="srIntro" class="sr" tabindex="-1">Doors near you, within 800 metres, nearest first. Swipe right to go through them. Each one says its distance and direction. Double-tap a door, then double-tap again to start guiding.</h1>
+  <div id="srList"></div>
+  <div id="map" aria-hidden="true"></div>
   <button id="btnSettings" aria-label="Settings and export">⚙︎</button>
   <div id="card" role="dialog" aria-labelledby="cName">
     <button id="cClose" aria-label="Close">×</button>
@@ -119,7 +120,7 @@
   </div>
 </div>
 <div id="devScreen" aria-hidden="true" aria-label="Waychain device">
-  <h2 id="dIntro" class="sr" tabindex="-1">Guiding has started. How to use it. Hold your phone flat in front of you, screen up. Ticks: a higher tick means you are facing more towards the door, and faster ticks mean you are getting closer. The buttons, from top to bottom: Next, the Main button, Back. Press Main once to hear the door's name, distance and direction. Press Main twice quickly to hear which way the door is, as a clock direction. Only when you are actually at the door, press Next three times quickly, then press Main to save. If you just want to stop guiding, hold Main for a second and a half. When you are done, press Export session data and send it to Maggie on WhatsApp.</h2>
+  <h2 id="dIntro" class="sr" tabindex="-1">Guiding starts when these instructions end, or press any button to start sooner. How to use it. Hold your phone flat in front of you, screen up. Ticks: a higher tick means you are facing more towards the door, and faster ticks mean you are getting closer. The buttons, from top to bottom: Next, the Main button, Back. Press Main once to hear the door's name, distance and direction. Press Main twice quickly to hear which way the door is, as a clock direction. Only when you are actually at the door, press Next three times quickly, then press Main to save. If you just want to stop guiding, hold Main for a second and a half. When you are done, press Export session data and send it to Maggie on WhatsApp.</h2>
   <div class="dev">
     <div class="shadow" aria-hidden="true"></div>
     <div class="antenna" aria-hidden="true"><div class="collar"></div></div>
