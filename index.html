@@ -88,11 +88,13 @@
   #dKey dl { margin:0; } #dKey dt { font-weight:700; margin-top:8px; } #dKey dd { margin:2px 0 0; }
   #dKey .sw { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
   #dKeyClose { width:100%; min-height:52px; margin-top:16px; border:none; border-radius:12px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
+  .sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 </style>
 </head>
 <body>
 <div id="mapScreen">
-  <div id="map" role="region" aria-label="Map of doors. Swipe through the doors, nearest first."></div>
+  <h1 id="srIntro" class="sr" tabindex="-1">Map of doors near you. Swipe right to go through them, nearest first. Each one says its distance. Double-tap a door, then choose Guide.</h1>
+  <div id="map" role="region" aria-label="Doors"></div>
   <button id="btnSettings" aria-label="Settings and export">⚙︎</button>
   <div id="card" role="dialog" aria-labelledby="cName">
     <button id="cClose" aria-label="Close">×</button>
@@ -175,6 +177,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=8"></script>
+<script src="waychain.js?v=9"></script>
 </body>
 </html>

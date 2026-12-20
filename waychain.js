@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-6";
+const BUILD = "device-7";
 const $ = id => document.getElementById(id);
 const STORE = "waychain-sessions-v1", PREFS = "waychain-prefs-v1";
 const prefs = Object.assign({ speech: "app", stride_scale: 1, stride_scale_n: 0 }, JSON.parse(localStorage.getItem(PREFS) || "{}"));
@@ -505,8 +505,9 @@ function afterPermission() {
     S.started = true; S.startT = Date.now();
   }
   logEv("permissions", JSON.stringify(S.perm));
-  if (!S.silentReminded) { S.silentReminded = true; setTimeout(() => say("If you can't hear ticks, turn off silent mode and turn the volume up.", false), 400); }
 }
+// VoiceOver users hear the page instructions first (hidden for everyone else)
+setTimeout(() => { const h = $("srIntro"); if (h) h.focus({ preventScroll: true }); }, 300);
 // first tap anywhere unlocks sound and asks for compass and motion
 document.addEventListener("click", function firstTap() { document.removeEventListener("click", firstTap, true); startSensors(); }, true);
 async function keepAwake() { try { if ("wakeLock" in navigator && !(S.wake && !S.wake.released)) S.wake = await navigator.wakeLock.request("screen"); } catch (e) {} }
