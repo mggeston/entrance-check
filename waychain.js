@@ -569,7 +569,7 @@ function tickLoop() {
   if (!G.active) return;
   const now = Date.now(), d = G.door;
   if (!PF.ready()) {                       // no position yet: slow, steady ticks so it's never silent
-    if (!SPEAKING && now + 100 >= nextTick) { if (nextTick < now - 50) nextTick = now; beep(440, 0.06, 0.45, Math.max(0, (nextTick - now) / 1000), "triangle", "tick finding_position"); lastTickT = now; nextTick += 1000; }
+    if (!SPEAKING && now + 100 >= nextTick) { if (nextTick < now - 50) nextTick = now; beep(130, 0.05, 0.4, Math.max(0, (nextTick - now) / 1000), "square", "tick finding_position"); lastTickT = now; nextTick += 1000; }
     return;
   }
   if (!G.introDone) { G.introDone = true; intro(); }
@@ -662,9 +662,11 @@ function atDoorConfirmed(d) {
 const DEV = { state: "idle", list: [], idx: 0 };   // state: idle | list | guiding | pick
 function devLog(what) { rec("btn", [Date.now(), what, DEV.state]); }
 function clickSnd() { beep(1800, 0.012, 0.25, 0, "square", "press_click"); }
-function holdSnd() { beep(523, 0.1, 0.35, 0, "sine", "hold_confirm"); beep(784, 0.16, 0.35, 0.11, "sine", "hold_confirm"); }
+// Sound plan: press = click; double = 2 equal beeps; triple = 3 equal beeps; hold = 1 long low tone.
+// Rising/falling two-note sounds are kept free for corners (right/left); the rising three-note chime means only "arrived".
+function holdSnd() { beep(392, 0.3, 0.35, 0, "sine", "hold_confirm"); }
 function doubleSnd() { beep(1047, 0.05, 0.3, 0, "sine", "double_confirm"); beep(1047, 0.05, 0.3, 0.09, "sine", "double_confirm"); }
-function tripleSnd() { [784, 988, 1175].forEach((f, i) => beep(f, 0.06, 0.3, i * 0.08, "sine", "triple_confirm")); }
+function tripleSnd() { [0, 0.09, 0.18].forEach(t => beep(1047, 0.05, 0.3, t, "sine", "triple_confirm")); }
 const itemWords = d => { const m = distTo(d); return d.name + (m == null ? "" : `, ${Math.round(m)} metres`); };
 function makeList() { DEV.list = nearest(10); DEV.idx = 0; return DEV.list.length; }
 function noPosition() { say(GD ? "Finding your position. Try again in a moment." : "Still loading the map. Try again in a moment."); }
@@ -722,7 +724,7 @@ function pressUp(name, cancelled) {
 }
 function bindButton(el, name) {
   let down = false, lastDown = 0;
-  const look = on => { el.classList.toggle("pressed", on); if (on) { const r = document.createElement("span"); r.className = "pulse"; el.appendChild(r); setTimeout(() => r.remove(), 500); } };
+  const look = on => el.classList.toggle("pressed", on);
   el.addEventListener("pointerdown", e => { e.preventDefault(); down = true; lastDown = Date.now(); try { el.setPointerCapture(e.pointerId); } catch (x) {} look(true); pressDown(name); });
   el.addEventListener("pointerup", () => { if (!down) return; down = false; look(false); pressUp(name, false); });
   el.addEventListener("pointercancel", () => { if (!down) return; down = false; look(false); pressUp(name, true); });
@@ -748,7 +750,21 @@ const pins = {}; let sel = null, meDot = null, centred = false, styleReady = fal
 map.on("load", () => { styleReady = true;
   map.addSource("acc", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({ id: "acc", type: "fill", source: "acc", paint: { "fill-color": "#0a5bd3", "fill-opacity": 0.1 } });
-  map.addLayer({ id: "acc-line", type: "line", source: "acc", paint: { "line-color": "#0a5bd3", "line-width": 1 } }); });
+  map.addLayer({ id: "acc-line", type: "line", source: "acc", paint: { "line-color": "#0a5bd3", "line-width": 1 } });
+  // The background's raised 3D buildings lean away from their true footprint, and its own shop icons sit
+  // at rough points inside shops, not at doors. Both made correct pins look misplaced, so drop them.
+  ["building-3d", "poi_r20", "poi_r7", "poi_r1"].forEach(id => { if (map.getLayer(id)) map.removeLayer(id); });
+  ourBuildings(); });
+// Draw the same OpenStreetMap building outlines the door estimates were made from, flat, so every pin sits on its wall.
+function ourBuildings() {
+  if (!styleReady || map.getSource("osm-bld")) return; if (!GD) { setTimeout(ourBuildings, 200); return; }
+  const fc = { type: "FeatureCollection", features: GD.buildings.map(r => ({ type: "Feature", properties: {},
+    geometry: { type: "Polygon", coordinates: [r.map(([x, y]) => { const ll = xy2ll(x, y); return [ll[1], ll[0]]; })] } })) };
+  map.addSource("osm-bld", { type: "geojson", data: fc });
+  const below = map.getLayer("boundary_3") ? "boundary_3" : undefined;
+  map.addLayer({ id: "osm-bld-fill", type: "fill", source: "osm-bld", paint: { "fill-color": "#d6cfc7" } }, below);
+  map.addLayer({ id: "osm-bld-line", type: "line", source: "osm-bld", paint: { "line-color": "#8c8178", "line-width": ["interpolate", ["linear"], ["zoom"], 16, 0.5, 20, 1.5] } }, below);
+}
 function pinLabel(f) {
   const p = f.properties, d = GD && GD.doors[p.id], me = whereAmI();
   if (!d || !me) return p.name;
@@ -806,6 +822,12 @@ function sessStat() { const a = loadAll(); const n = a.sessions.reduce((s, x) =>
 function speechLabel() { $("sSpeech").textContent = prefs.speech === "voiceover" ? "Spoken by: VoiceOver (tap to use the app's own voice)" : "Spoken by: the app's own voice (tap if you use VoiceOver)"; }
 $("btnSettings").onclick = () => { persist(); sessStat(); speechLabel(); $("settings").classList.add("open"); setTimeout(() => $("sClose").focus(), 50); };
 $("sClose").onclick = () => $("settings").classList.remove("open");
+// ---- button key on the device screen (seen and read by VoiceOver; the device behind it is hidden while open)
+function openKey() { $("dKey").classList.add("open"); $("devScreen").querySelector(".dev").inert = true; $("dKeyBtn").inert = true; setTimeout(() => $("dKeyTitle").focus(), 50); }
+function closeKey() { $("dKey").classList.remove("open"); $("devScreen").querySelector(".dev").inert = false; $("dKeyBtn").inert = false; setTimeout(() => $("dKeyBtn").focus(), 50); }
+$("dKeyBtn").onclick = openKey; $("dKeyClose").onclick = closeKey;
+$("dKey").addEventListener("click", e => { if (e.target === $("dKey")) closeKey(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dKey").classList.contains("open")) closeKey(); });
 $("sSpeech").onclick = () => { prefs.speech = prefs.speech === "voiceover" ? "app" : "voiceover"; savePrefs(); speechLabel(); say("Speech will now come from " + (prefs.speech === "voiceover" ? "VoiceOver." : "the app's own voice.")); };
 const exName = () => `waychain-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
 const exText = () => { persist(); return JSON.stringify(Object.assign({ exported_at: new Date().toISOString(), build: BUILD, private: "contains location data - do not publish" }, loadAll())); };

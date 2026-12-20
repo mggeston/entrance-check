@@ -69,14 +69,22 @@
            box-shadow:0 0 0 3px #e5b824, 0 0 0 5px rgba(0,0,0,.35), inset 0 3px 5px rgba(255,255,255,.16), inset 0 -5px 10px rgba(0,0,0,.45); }
   #dMain::after { content:""; position:absolute; left:45.5%; top:45.5%; width:9%; height:9%; border-radius:50%;
                   background:radial-gradient(circle at 40% 35%, #8a8e93, #4a4e52); box-shadow:0 2px 2px rgba(0,0,0,.6); }
-  .pulse { position:absolute; inset:-14%; border-radius:50%; border:3px solid rgba(229,184,36,.9); pointer-events:none; animation:pulse .45s ease-out forwards; }
-  @keyframes pulse { from { transform:scale(.7); opacity:1; } to { transform:scale(1.15); opacity:0; } }
   .lug { position:absolute; left:43%; bottom:-3.5%; width:14%; height:6%; border-radius:6px 6px 40% 40%;
          background:repeating-linear-gradient(90deg, #c9ced3 0 1px, #9fa5ab 1px 2px, #b7bcc1 2px 3px); box-shadow:inset 0 -2px 3px rgba(0,0,0,.35); }
   .ring { position:absolute; left:44%; bottom:-13%; width:12%; aspect-ratio:1; border-radius:50%; border:4px solid #b9bec4;
           box-shadow:inset 0 0 0 1px rgba(0,0,0,.25), 0 1px 1px rgba(0,0,0,.3); }
   .strap { position:absolute; left:46%; bottom:-34%; width:8%; height:23%; border-radius:2px 2px 4px 4px; transform:rotate(4deg); transform-origin:top center;
            background:repeating-linear-gradient(45deg, #e5b824 0 3px, #cfa31a 3px 5px), #e5b824; box-shadow:0 2px 3px rgba(0,0,0,.25); }
+  #dKeyBtn { position:absolute; top:max(14px, env(safe-area-inset-top)); right:14px; z-index:2; min-width:48px; min-height:48px; padding:0 16px; border-radius:24px;
+             border:2px solid #36393c; background:#fff; color:#1b1d21; font:600 17px/1 -apple-system, system-ui, sans-serif; }
+  #dKey { position:fixed; inset:0; z-index:2600; display:none; background:rgba(20,22,24,.55); align-items:flex-end; justify-content:center; }
+  #dKey.open { display:flex; }
+  #dKey .box { background:#fff; color:#1b1d21; width:min(560px, 100%); max-height:88vh; overflow:auto; border-radius:18px 18px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom));
+               font:16px/1.4 -apple-system, system-ui, sans-serif; }
+  #dKey h2 { margin:0 0 8px; font-size:22px; } #dKey h3 { margin:16px 0 4px; font-size:17px; }
+  #dKey dl { margin:0; } #dKey dt { font-weight:700; margin-top:8px; } #dKey dd { margin:2px 0 0; }
+  #dKey .sw { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+  #dKeyClose { width:100%; min-height:52px; margin-top:16px; border:none; border-radius:12px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
 </style>
 </head>
 <body>
@@ -95,9 +103,7 @@
       <div class="help" id="sStat"></div>
       <button class="go" id="sExport">Export session data (private file)</button>
       <button id="sSpeech"></button>
-      <p class="help"><b>The device.</b> MAIN: doors nearby; then guide to the one read out; while guiding, a spoken update.
-        NEXT / BACK: move through the doors. MAIN twice: which way am I facing. Hold MAIN: stop guiding (or, when not guiding, back to the map).
-        NEXT three times: I'm at the door (then NEXT / BACK to choose the door, MAIN to confirm).</p>
+      <p class="help">The button key is on the device screen: the "Button key" button at the top right.</p>
       <p class="help">Session files contain your location. Save or send them only to your own computer, never to GitHub.</p>
       <button class="bad" id="sClear">Delete sessions on this phone…</button>
       <button id="sClose">Close</button>
@@ -119,10 +125,50 @@
     <div class="ring" aria-hidden="true"></div>
     <div class="strap" aria-hidden="true"></div>
   </div>
+  <button id="dKeyBtn" aria-haspopup="dialog">Button key</button>
+</div>
+<div id="dKey" role="dialog" aria-modal="true" aria-labelledby="dKeyTitle">
+  <div class="box">
+    <h2 id="dKeyTitle" tabindex="-1">Button key</h2>
+    <p style="margin:0">Three buttons: NEXT (triangle at the top), MAIN (big round button in the middle, with a raised dot), BACK (triangle at the bottom).</p>
+    <h3>MAIN</h3>
+    <dl>
+      <dt>Press once</dt>
+      <dd>Not guiding: hear the doors nearby. On a door in the list: start guiding to it. While guiding: hear the door's name, distance and direction.</dd>
+      <dt>Press twice quickly</dt>
+      <dd>While guiding: which way the door is, as a clock direction. Not guiding: which way you are facing.</dd>
+      <dt>Hold for a second and a half</dt>
+      <dd>While guiding: stop guiding. While choosing a door: cancel. Otherwise: go back to the map.</dd>
+    </dl>
+    <h3>NEXT and BACK</h3>
+    <dl>
+      <dt>Press once</dt>
+      <dd>Move to the next or previous door in the list. While guiding they do nothing.</dd>
+      <dt>NEXT three times quickly</dt>
+      <dd>I'm at the door. It asks which door, with the guided door first. NEXT and BACK to choose, MAIN to save. This ends guiding.</dd>
+    </dl>
+    <h3>Sounds</h3>
+    <dl>
+      <dt>Click</dt><dd>Every press.</dd>
+      <dt>Two beeps</dt><dd>MAIN pressed twice.</dd>
+      <dt>Three beeps</dt><dd>NEXT pressed three times.</dd>
+      <dt>One long low tone</dt><dd>MAIN held.</dd>
+      <dt>Ticks</dt><dd>Higher pitch: you are facing more towards the door. Faster: you are closer.</dd>
+      <dt>Low buzz once a second</dt><dd>Still finding your position.</dd>
+      <dt>Rising chime</dt><dd>You have arrived.</dd>
+    </dl>
+    <h3>Light</h3>
+    <dl>
+      <dt><span class="sw" style="background:#2ecc71" aria-hidden="true"></span>Green</dt><dd>Guiding.</dd>
+      <dt><span class="sw" style="background:#f2c200" aria-hidden="true"></span>Yellow</dt><dd>Finding your position.</dd>
+      <dt><span class="sw" style="background:#4da3ff" aria-hidden="true"></span>Blue</dt><dd>Choosing which door you are at.</dd>
+    </dl>
+    <button id="dKeyClose">Close</button>
+  </div>
 </div>
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=3"></script>
+<script src="waychain.js?v=4"></script>
 </body>
 </html>
