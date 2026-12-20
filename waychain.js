@@ -722,11 +722,12 @@ function pressUp(name, cancelled) {
 }
 function bindButton(el, name) {
   let down = false, lastDown = 0;
-  el.addEventListener("pointerdown", e => { e.preventDefault(); down = true; lastDown = Date.now(); try { el.setPointerCapture(e.pointerId); } catch (x) {} pressDown(name); });
-  el.addEventListener("pointerup", () => { if (!down) return; down = false; pressUp(name, false); });
-  el.addEventListener("pointercancel", () => { if (!down) return; down = false; pressUp(name, true); });
+  const look = on => { el.classList.toggle("pressed", on); if (on) { const r = document.createElement("span"); r.className = "pulse"; el.appendChild(r); setTimeout(() => r.remove(), 500); } };
+  el.addEventListener("pointerdown", e => { e.preventDefault(); down = true; lastDown = Date.now(); try { el.setPointerCapture(e.pointerId); } catch (x) {} look(true); pressDown(name); });
+  el.addEventListener("pointerup", () => { if (!down) return; down = false; look(false); pressUp(name, false); });
+  el.addEventListener("pointercancel", () => { if (!down) return; down = false; look(false); pressUp(name, true); });
   // VoiceOver double-tap and keyboards send a plain click with no pointer press
-  el.addEventListener("click", e => { e.preventDefault(); if (Date.now() - lastDown < 800) return; pressDown(name); pressUp(name, false); });
+  el.addEventListener("click", e => { e.preventDefault(); if (Date.now() - lastDown < 800) return; look(true); setTimeout(() => look(false), 120); pressDown(name); pressUp(name, false); });
   el.addEventListener("contextmenu", e => e.preventDefault());
 }
 function flashLed() { const l = $("dLed"); if (!l) return; l.classList.add("blink"); setTimeout(() => l.classList.remove("blink"), 120); }

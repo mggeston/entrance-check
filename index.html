@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#1b1d21">
+<meta name="theme-color" content="#eef0f2">
 <title>Waychain</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="">
 <style>
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html, body { margin:0; height:100%; overflow:hidden; font:17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:#1b1f24; background:#1b1d21; }
+  html, body { margin:0; height:100%; overflow:hidden; font:17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:#1b1f24; background:#eef0f2; }
   #mapScreen, #map { position:absolute; inset:0; }
   .maplibregl-ctrl-attrib { font-size:10px; }
   .maplibregl-ctrl-top-left { top:env(safe-area-inset-top); left:env(safe-area-inset-left); }
@@ -36,31 +36,47 @@
   .toast { position:absolute; z-index:1200; left:50%; transform:translateX(-50%); bottom:calc(24px + env(safe-area-inset-bottom)); background:#1b1f24; color:#fff; padding:8px 14px; border-radius:10px; font-size:14px; display:none; max-width:90%; }
 
   /* ---- the Waychain device ---- */
-  #devScreen { position:absolute; inset:0; z-index:1500; display:none; align-items:center; justify-content:center;
-               background:radial-gradient(circle at 50% 35%, #3b3f46, #15171a 70%); touch-action:manipulation; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  #devScreen { position:absolute; inset:0; z-index:1500; display:none; align-items:center; justify-content:center; background:radial-gradient(circle at 50% 40%, #f7f8f9, #eef0f2 55%, #e2e5e8);
+               touch-action:manipulation; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
   #devScreen.on { display:flex; }
-  .dev { position:relative; width:min(78vw, 46vh); aspect-ratio:0.64; }
-  .shell { position:absolute; inset:0; border-radius:50% / 42%; background:linear-gradient(160deg, #5a5f66, #2d3035 55%, #24272b);
-           box-shadow:inset 0 0 0 7px #f2c200, inset 0 0 0 10px #2a2d31, 0 18px 40px rgba(0,0,0,.6); }
-  .antenna { position:absolute; left:28%; top:-6%; width:9%; height:10%; border-radius:6px 6px 2px 2px; background:linear-gradient(90deg, #2a2d31, #4a4e55); }
-  .grille { position:absolute; left:34%; top:9%; width:32%; height:9%; border-radius:12px;
-            background:radial-gradient(circle, #111 38%, transparent 42%) 0 0 / 11px 11px, #3a3e44; }
-  .led { position:absolute; left:72%; top:11.5%; width:4.5%; aspect-ratio:1; border-radius:50%; background:#222; box-shadow:inset 0 1px 2px #000; }
-  .led.guiding { background:#2ecc71; box-shadow:0 0 10px #2ecc71; } .led.finding { background:#f2c200; box-shadow:0 0 10px #f2c200; }
-  .led.pick { background:#4da3ff; box-shadow:0 0 10px #4da3ff; } .led.blink { background:#fff; box-shadow:0 0 12px #fff; }
-  .dbtn { position:absolute; border:none; padding:0; background:none; touch-action:manipulation; cursor:pointer; }
-  .dbtn:focus-visible { outline:4px solid #4da3ff; outline-offset:4px; }
-  .tri { width:25%; aspect-ratio:1.1; }
-  .tri::before { content:""; position:absolute; inset:0; background:linear-gradient(180deg, #f5cc1e, #c79c00); }
-  #dBack { left:11%; top:20%; } #dBack::before { clip-path:polygon(50% 8%, 96% 92%, 4% 92%); }
-  #dNext { right:11%; bottom:15%; } #dNext::before { clip-path:polygon(4% 8%, 96% 8%, 50% 92%); }
-  .tri:active::before { filter:brightness(.8); }
-  #dMain { left:29%; top:37%; width:42%; aspect-ratio:1; border-radius:50%; background:radial-gradient(circle at 45% 40%, #4a4e55, #26292d 70%);
-           box-shadow:0 0 0 6px #f2c200, 0 6px 14px rgba(0,0,0,.6), inset 0 2px 3px rgba(255,255,255,.15); }
-  #dMain:active { box-shadow:0 0 0 6px #f2c200, 0 2px 6px rgba(0,0,0,.6), inset 0 3px 8px rgba(0,0,0,.6); }
-  #dMain::after { content:""; position:absolute; left:45%; top:45%; width:10%; height:10%; border-radius:50%; background:#d7d9dc; box-shadow:0 2px 2px rgba(0,0,0,.6), inset 0 1px 1px #fff; }
-  .loop { position:absolute; left:43%; bottom:-7%; width:14%; aspect-ratio:1; border-radius:50%; border:5px solid #9aa0a6; }
-  .lanyard { position:absolute; left:47%; bottom:-30%; width:6%; height:24%; background:linear-gradient(90deg, #d4a800, #f2c200, #d4a800); border-radius:3px; }
+  .dev { position:relative; width:min(68vw, 40vh); aspect-ratio:0.7; margin-bottom:12vh; }
+  .shadow { position:absolute; left:8%; right:8%; bottom:-5%; height:9%; border-radius:50%; background:rgba(0,0,0,.28); filter:blur(14px); }
+  .antenna { position:absolute; left:17%; top:-12%; width:12%; height:20%; border-radius:45% 45% 10% 10% / 22% 22% 4% 4%;
+             background:linear-gradient(90deg, #1b1c1e, #3a3d40 40%, #242628 70%, #161718); box-shadow:inset 0 3px 3px rgba(255,255,255,.12); }
+  .collar { position:absolute; left:-8%; right:-8%; bottom:28%; height:12%; border-radius:3px; background:linear-gradient(90deg, #b8901a, #f0c93a 45%, #c99f1c); }
+  .body { position:absolute; inset:0; border-radius:50% / 45%; background:linear-gradient(160deg, #f3cd4a, #e5b824 45%, #c49a14);
+          box-shadow:0 2px 2px rgba(0,0,0,.25), 0 14px 30px rgba(0,0,0,.22); }
+  .face { position:absolute; inset:3.4%; border-radius:50% / 45%; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .5 0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='.35'/></svg>"), radial-gradient(ellipse at 38% 28%, #4a4e52, #36393c 48%, #2b2e31);
+          box-shadow:inset 0 3px 4px rgba(255,255,255,.14), inset 0 -6px 12px rgba(0,0,0,.45); }
+  .seam { position:absolute; inset:2.6%; border-radius:50% / 45%; border:1px solid rgba(0,0,0,.45); box-shadow:0 1px 0 rgba(255,255,255,.06); }
+  .grille { position:absolute; left:39%; top:7.5%; width:22%; height:3.6%; border-radius:99px;
+            background:radial-gradient(circle, #121314 45%, transparent 52%) 0 0 / 5px 5px, #2e3134; box-shadow:inset 0 1px 2px rgba(0,0,0,.7); }
+  .prox { position:absolute; left:64%; top:7.9%; width:5%; height:2.8%; border-radius:50%; background:radial-gradient(ellipse at 40% 35%, #3a3f48, #0d0e10 70%); box-shadow:0 1px 0 rgba(255,255,255,.08); }
+  .led { position:absolute; left:31%; top:7.9%; width:3.4%; aspect-ratio:1; border-radius:50%; background:#1d1f21; box-shadow:inset 0 1px 2px #000; }
+  .led.guiding { background:#2ecc71; box-shadow:0 0 8px #2ecc71; } .led.finding { background:#f2c200; box-shadow:0 0 8px #f2c200; }
+  .led.pick { background:#4da3ff; box-shadow:0 0 8px #4da3ff; } .led.blink { background:#fff; box-shadow:0 0 10px #fff; }
+  .dbtn { position:absolute; border:none; padding:0; background:none; touch-action:manipulation; cursor:pointer; transition:transform .06s ease, filter .06s ease;
+          filter:drop-shadow(0 3px 2px rgba(0,0,0,.55)); }
+  .dbtn.pressed { transform:translateY(2px); filter:drop-shadow(0 1px 1px rgba(0,0,0,.6)) brightness(.92); }
+  .dbtn:focus-visible { outline:3px solid #0a5bd3; outline-offset:6px; border-radius:12px; }
+  .tri { left:37%; width:26%; aspect-ratio:1.1; }
+  .tri::before, .tri::after { content:""; position:absolute; inset:0; }
+  .tri::before { background:#e5b824; }
+  .tri::after { background:linear-gradient(180deg, #4b4f53, #33363a); transform:scale(.8); }
+  #dNext { top:14%; } #dNext::before, #dNext::after { clip-path:polygon(50% 5%, 97% 95%, 3% 95%); } #dNext::after { transform-origin:50% 65%; }
+  #dBack { top:70.5%; } #dBack::before, #dBack::after { clip-path:polygon(3% 5%, 97% 5%, 50% 95%); } #dBack::after { transform-origin:50% 35%; }
+  #dMain { left:26%; top:33.5%; width:48%; aspect-ratio:1; border-radius:50%; background:radial-gradient(circle at 42% 36%, #55595e, #3a3d41 45%, #2a2d30 80%);
+           box-shadow:0 0 0 3px #e5b824, 0 0 0 5px rgba(0,0,0,.35), inset 0 3px 5px rgba(255,255,255,.16), inset 0 -5px 10px rgba(0,0,0,.45); }
+  #dMain::after { content:""; position:absolute; left:45.5%; top:45.5%; width:9%; height:9%; border-radius:50%;
+                  background:radial-gradient(circle at 40% 35%, #8a8e93, #4a4e52); box-shadow:0 2px 2px rgba(0,0,0,.6); }
+  .pulse { position:absolute; inset:-14%; border-radius:50%; border:3px solid rgba(229,184,36,.9); pointer-events:none; animation:pulse .45s ease-out forwards; }
+  @keyframes pulse { from { transform:scale(.7); opacity:1; } to { transform:scale(1.15); opacity:0; } }
+  .lug { position:absolute; left:43%; bottom:-3.5%; width:14%; height:6%; border-radius:6px 6px 40% 40%;
+         background:repeating-linear-gradient(90deg, #c9ced3 0 1px, #9fa5ab 1px 2px, #b7bcc1 2px 3px); box-shadow:inset 0 -2px 3px rgba(0,0,0,.35); }
+  .ring { position:absolute; left:44%; bottom:-13%; width:12%; aspect-ratio:1; border-radius:50%; border:4px solid #b9bec4;
+          box-shadow:inset 0 0 0 1px rgba(0,0,0,.25), 0 1px 1px rgba(0,0,0,.3); }
+  .strap { position:absolute; left:46%; bottom:-34%; width:8%; height:23%; border-radius:2px 2px 4px 4px; transform:rotate(4deg); transform-origin:top center;
+           background:repeating-linear-gradient(45deg, #e5b824 0 3px, #cfa31a 3px 5px), #e5b824; box-shadow:0 2px 3px rgba(0,0,0,.25); }
 </style>
 </head>
 <body>
@@ -90,20 +106,23 @@
 </div>
 <div id="devScreen" aria-hidden="true" aria-label="Waychain device">
   <div class="dev">
-    <div class="antenna" aria-hidden="true"></div>
-    <div class="shell" aria-hidden="true"></div>
+    <div class="shadow" aria-hidden="true"></div>
+    <div class="antenna" aria-hidden="true"><div class="collar"></div></div>
+    <div class="body" aria-hidden="true"><div class="face"><div class="seam"></div></div></div>
     <div class="grille" aria-hidden="true"></div>
     <div class="led" id="dLed" aria-hidden="true"></div>
-    <button class="dbtn tri" id="dBack" aria-label="Back"></button>
-    <button class="dbtn" id="dMain" aria-label="Main button"></button>
+    <div class="prox" aria-hidden="true"></div>
     <button class="dbtn tri" id="dNext" aria-label="Next"></button>
-    <div class="loop" aria-hidden="true"></div>
-    <div class="lanyard" aria-hidden="true"></div>
+    <button class="dbtn" id="dMain" aria-label="Main button"></button>
+    <button class="dbtn tri" id="dBack" aria-label="Back"></button>
+    <div class="lug" aria-hidden="true"></div>
+    <div class="ring" aria-hidden="true"></div>
+    <div class="strap" aria-hidden="true"></div>
   </div>
 </div>
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=2"></script>
+<script src="waychain.js?v=3"></script>
 </body>
 </html>
