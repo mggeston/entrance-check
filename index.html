@@ -114,6 +114,11 @@
   .instrClose { min-height:52px; padding:0 24px; border:none; border-radius:26px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
   #instrTop { margin-bottom:18px; }
   .sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+  /* VoiceOver's own buttons: one under another at the very top, above the Map button, so an iPhone (which also goes by position) reads them in this order */
+  #voMain, #voPick { position:absolute; z-index:3; top:env(safe-area-inset-top); left:14px; }
+  #voMain[hidden], #voPick[hidden] { display:none; }
+  #voMain .sr, #voPick .sr { position:relative; display:block; margin:0 0 1px; }
+  #voMain .sr[hidden] { display:none; }
 </style>
 </head>
 <body>
@@ -232,6 +237,8 @@
     <div id="voDoors"></div>
     <button id="voCancel" class="sr">Cancel</button>
   </div>
+  <button id="dMapBtn" aria-label="Move to the map to select a door">Map</button>
+  <button id="dExport" hidden>Export session data</button>
   <div class="dev">
     <div class="shadow" aria-hidden="true"></div>
     <div class="antenna" aria-hidden="true"><div class="collar"></div></div>
@@ -247,8 +254,6 @@
     <div class="strap" aria-hidden="true"></div>
   </div>
   <button id="dKeyBtn" aria-haspopup="dialog" aria-hidden="true" tabindex="-1">Button key</button>
-  <button id="dMapBtn" aria-label="Move to the map to select a door">Map</button>
-  <button id="dExport" hidden>Export session data</button>
 </div>
 <div id="dKey" role="dialog" aria-modal="true" aria-labelledby="dKeyTitle">
   <div class="box">
