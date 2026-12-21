@@ -48,6 +48,11 @@
    "licence": "per image",
    "attribution": "per image"
   },
+  "youtube": {
+   "name": "YouTube videos under a Creative Commons licence (watched, not downloaded)",
+   "licence": "CC BY 3.0 (YouTube Creative Commons)",
+   "attribution": "channel, video title and link named on each door's image record"
+  },
   "mapillary": {
    "name": "Mapillary",
    "licence": "CC BY-SA 4.0",
@@ -4353,6 +4358,12 @@
       "name": "OpenStreetMap",
       "licence": "ODbL 1.0",
       "attribution": "(c) OpenStreetMap contributors"
+     },
+     {
+      "key": "youtube",
+      "name": "YouTube videos under a Creative Commons licence (watched, not downloaded)",
+      "licence": "CC BY 3.0 (YouTube Creative Commons)",
+      "attribution": "channel, video title and link named on each door's image record"
      }
     ],
     "image": {
@@ -8779,6 +8790,12 @@
       "name": "OpenStreetMap",
       "licence": "ODbL 1.0",
       "attribution": "(c) OpenStreetMap contributors"
+     },
+     {
+      "key": "youtube",
+      "name": "YouTube videos under a Creative Commons licence (watched, not downloaded)",
+      "licence": "CC BY 3.0 (YouTube Creative Commons)",
+      "attribution": "channel, video title and link named on each door's image record"
      }
     ],
     "image": {
@@ -19539,6 +19556,12 @@
       "name": "OpenStreetMap",
       "licence": "ODbL 1.0",
       "attribution": "(c) OpenStreetMap contributors"
+     },
+     {
+      "key": "youtube",
+      "name": "YouTube videos under a Creative Commons licence (watched, not downloaded)",
+      "licence": "CC BY 3.0 (YouTube Creative Commons)",
+      "attribution": "channel, video title and link named on each door's image record"
      }
     ],
     "image": {

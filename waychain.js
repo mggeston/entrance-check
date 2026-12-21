@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-16";
+const BUILD = "device-17";
 // Two areas. The map always shows the doors of both. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -93,22 +93,46 @@ const motionLive = () => S.lastMotionT && Date.now() - S.lastMotionT < 3000;
 function onOrientAbs(e) { if (e.alpha != null && e.webkitCompassHeading == null) setHeading((360 - e.alpha) % 360, null); }
 
 // step detector on the size of the acceleration (works in a hand or pocket)
-const SD = { g: 9.81, s: 0, up: true, peak: 0, valley: 0, avgPeak: 1.5, last: 0, accBuf: [] };
+// Version 2 (tested in replay, see scripts/91_step_report.py). A strong bump is a step, exactly as before. Two additions, both
+// based on your walking rhythm (the usual time between your last few steps):
+// 1. The page sometimes freezes for about a second and no motion readings arrive. If you were walking in a steady
+//    rhythm before it and are still stepping after it, the steps that fell inside the freeze are added.
+// 2. A gentle bump counts if it comes when the next step is due.
+// (Tried and dropped: counting four evenly spaced gentle bumps. It helped no walk and counted a phone being handled.)
+const SD = { g: 9.81, s: 0, up: true, peak: 0, valley: 0, avgPeak: 1.5, last: 0, accBuf: [], gaps: [], prevT: 0, lost: 0 };
+function rhythm() {   // usual time between steps (ms), or null if you're not walking steadily
+  const v = SD.gaps.slice(-4); if (v.length < 3) return null;
+  const a = [...v].sort((x, y) => x - y); return a[a.length - 1] / a[0] < 1.6 ? a[a.length >> 1] : null;
+}
+function countStep(t, pk) {
+  const since = t - SD.last, P = rhythm(); let n = 1;
+  if (SD.lost && P && since < 3000) n = Math.max(1, Math.min(Math.round(since / P), 1 + Math.ceil(SD.lost / P)));   // steps lost in a freeze
+  if (n > 1) logEv("steps_in_freeze", { added: n - 1, freeze_ms: SD.lost });
+  if (since > 1500 * n) SD.gaps.length = 0; else { SD.gaps.push(since / n); if (SD.gaps.length > 6) SD.gaps.shift(); }
+  const from = SD.last; SD.last = t; SD.lost = 0;
+  SD.avgPeak += 0.2 * (pk - SD.avgPeak);
+  for (let k = 1; k <= n; k++) onStep(k === n ? t : Math.round(from + since * k / n));
+}
+function bump(t, pk) {
+  const since = t - SD.last; if (since <= 280) return;
+  if (pk > Math.max(0.6, 0.45 * SD.avgPeak)) { countStep(t, pk); return; }        // strong: as before
+  const P = rhythm();
+  if (P && pk >= 0.3 && since > 0.65 * P && since < 1.5 * P && pk > 0.2 * SD.avgPeak) countStep(t, pk);   // gentle, but the next step was due
+}
 function onMotion(e) {
   const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
   S.lastMotionT = Date.now();
   S.motionOK = true;
   const t = Date.now(), m = Math.hypot(a.x, a.y, a.z);
+  if (SD.prevT && t - SD.prevT > 250) { SD.lost += t - SD.prevT; if (t - SD.prevT > 400) rec("frz", [t, t - SD.prevT]); }
+  SD.prevT = t;
   SD.g += 0.02 * (m - SD.g); SD.s += 0.25 * ((m - SD.g) - SD.s);
   if (t - (SD.lastAccRec || 0) >= 40) { SD.lastAccRec = t; rec("acc", [t, Math.round(SD.s * 100) / 100, Math.round(a.x * 100) / 100, Math.round(a.y * 100) / 100, Math.round(a.z * 100) / 100]); }
   const r = e.rotationRate; if (r && r.alpha != null && t - (SD.lastRotRec || 0) >= 40) { SD.lastRotRec = t; rec("rot", [t, Math.round(r.alpha), Math.round(r.beta), Math.round(r.gamma)]); }
-  const hyst = 0.25, thr = Math.max(0.6, 0.45 * SD.avgPeak);
+  const hyst = 0.25;
   if (SD.up) {
     if (SD.s > SD.peak) SD.peak = SD.s;
-    if (SD.s < SD.peak - hyst) {
-      if (SD.peak > thr && t - SD.last > 280) { SD.avgPeak += 0.2 * (SD.peak - SD.avgPeak); SD.last = t; onStep(t); }
-      SD.up = false; SD.valley = SD.s;
-    }
+    if (SD.s < SD.peak - hyst) { bump(t, SD.peak); SD.up = false; SD.valley = SD.s; }
   } else {
     if (SD.s < SD.valley) SD.valley = SD.s;
     if (SD.s > SD.valley + hyst) { SD.up = true; SD.peak = SD.s; }
