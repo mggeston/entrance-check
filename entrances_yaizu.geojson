@@ -762,18 +762,18 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     138.3249639,
-     34.8673778
+     138.3249958,
+     34.8673213
     ]
    },
    "properties": {
     "name": "Funadamaura Shrine",
     "name_ja": "船玉浦神社",
     "name_en_uncertain": false,
-    "method": "learned",
-    "confidence": 0.34,
-    "confidence_colour": "red",
-    "status": "frontage only",
+    "method": "image-relative",
+    "confidence": 0.66,
+    "confidence_colour": "orange",
+    "status": "door",
     "id": "node/1434705084-v2",
     "osm_id": "node/1434705084",
     "version": "v2",
@@ -782,14 +782,14 @@
     "category": "amenity=place_of_worship",
     "building_id": "way/566020884",
     "frontage_start": [
-     138.3250226,
-     34.8675038
-    ],
-    "frontage_end": [
      138.324945,
      34.8673372
     ],
-    "photos_checked": 10,
+    "frontage_end": [
+     138.3250465,
+     34.867305400000006
+    ],
+    "photos_checked": 11,
     "sources": [
      {
       "key": "osm",
@@ -798,14 +798,23 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "osm_door_model_japan",
-      "name": "Learned door-position model for Japan, trained on 3,109 mapped shop and business entrances in Japan from OpenStreetMap",
-      "licence": "ODbL 1.0",
-      "attribution": "(c) OpenStreetMap contributors"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "frontage_length_m": 19.8,
-    "door_from_left_m": 15.0
+    "image": {
+     "title": "commons/File:Yaizu Funadamaura-jinja 2020-04 ac.jpg",
+     "page": "https://commons.wikimedia.org/wiki/File:Yaizu_Funadamaura-jinja_2020-04_ac.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 4.0",
+     "author": "Asturio Cantabrio",
+     "date": "2020-04"
+    },
+    "reading_note": "dark doors behind the stone gate, middle of the short front; the long side would look far wider",
+    "frontage_length_m": 9.9,
+    "reading_confidence": 0.65
    }
   },
   {
@@ -2022,18 +2031,18 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     138.3135334,
-     34.8651586
+     138.3136709,
+     34.8649329
     ]
    },
    "properties": {
     "name": "Yaizu Shrine",
     "name_ja": "焼津神社",
     "name_en_uncertain": false,
-    "method": "learned",
-    "confidence": 0.26,
-    "confidence_colour": "red",
-    "status": "frontage only",
+    "method": "image-relative",
+    "confidence": 0.79,
+    "confidence_colour": "orange",
+    "status": "door",
     "id": "node/12157407260-v2",
     "osm_id": "node/12157407260",
     "version": "v2",
@@ -2042,14 +2051,14 @@
     "category": "amenity=place_of_worship",
     "building_id": "way/1313449606",
     "frontage_start": [
-     138.3135181,
-     34.865202100000005
+     138.313636491015,
+     34.86492468911501
     ],
     "frontage_end": [
-     138.3135528,
-     34.8651034
+     138.31370536014487,
+     34.86494102149654
     ],
-    "photos_checked": 4,
+    "photos_checked": 10,
     "sources": [
      {
       "key": "osm",
@@ -2058,14 +2067,23 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "osm_door_model_japan",
-      "name": "Learned door-position model for Japan, trained on 3,109 mapped shop and business entrances in Japan from OpenStreetMap",
-      "licence": "ODbL 1.0",
-      "attribution": "(c) OpenStreetMap contributors"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "frontage_length_m": 11.4,
-    "door_from_left_m": 5.0
+    "image": {
+     "title": "commons/File:Yaizu-jinja haiden.JPG",
+     "page": "https://commons.wikimedia.org/wiki/File:Yaizu-jinja_haiden.JPG",
+     "source": "Wikimedia Commons",
+     "licence": "CC0",
+     "author": "Saigen Jiro",
+     "date": "2015-06-28 11:09:14"
+    },
+    "reading_note": "wide steps under the rope, middle of the porch that sticks out at the front of the main hall",
+    "frontage_length_m": 6.6,
+    "reading_confidence": 0.8
    }
   },
   {
