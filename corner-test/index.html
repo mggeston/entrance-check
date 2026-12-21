@@ -102,7 +102,7 @@
   #dHelp dl { margin:0; } #dHelp dt { font-weight:700; margin-top:8px; } #dHelp dd { margin:2px 0 0; }
   #dKey .sw { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
   #dHelp .sw { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
-  #dHelp ul { margin:0; padding-left:22px; } #dHelp li { margin:8px 0; }
+  #dHelp ul { margin:0; padding-left:0; list-style:none; } #dHelp li { margin:10px 0; }   /* no bullets: VoiceOver reads them out */
   #dKeyClose, #dHelpClose, #dHelpTop { width:100%; min-height:52px; margin-top:16px; border:none; border-radius:12px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
   #btnInstr { position:absolute; z-index:1000; left:50%; transform:translateX(-50%); top:calc(10px + env(safe-area-inset-top)); min-height:48px; padding:0 20px; border-radius:24px; border:1px solid #d9dde3; background:#fff;
               color:#0a4fb8; display:flex; align-items:center; font:600 17px/1 -apple-system, system-ui, sans-serif; text-decoration:underline; box-shadow:0 1px 4px rgba(0,0,0,.2); }
@@ -110,7 +110,7 @@
   #instr.open { display:block; }
   #instr .page { max-width:640px; margin:0 auto; padding:calc(18px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); font:18px/1.5 -apple-system, system-ui, sans-serif; }
   #instr h1 { margin:0 0 10px; font-size:28px; line-height:1.2; } #instr h2 { margin:28px 0 6px; font-size:23px; line-height:1.25; } #instr h3 { margin:20px 0 4px; font-size:19px; }
-  #instr p { margin:0 0 12px; } #instr ul, #instr ol { margin:0 0 12px; padding-left:26px; } #instr li { margin:4px 0; }
+  #instr p { margin:0 0 12px; } #instr ul { margin:0 0 12px; padding-left:0; list-style:none; } #instr li { margin:8px 0; }
   .instrClose { min-height:52px; padding:0 24px; border:none; border-radius:26px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
   #instrTop { margin-bottom:18px; }
   .sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
