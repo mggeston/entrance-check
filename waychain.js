@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-27";
+const BUILD = "device-28";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -48,6 +48,7 @@ function loadGuide(ak) {
       const k = gx + "," + gy; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i);
     }
   });
+  loadNet(ak);
   if (!PF.ready() && S.gps && Date.now() - S.gps.t < 120000) PF.gps(S.gps);   // standing still, the phone may not send a new location for a while
   }).finally(() => { if (guideLoading && guideLoading.p === p) guideLoading = null; });
   guideLoading = { ak, p }; return p;
@@ -56,7 +57,7 @@ loadGuide(AREA).catch(() => toast("Could not load the map data. Check your conne
 const ll2xy = (lat, lon) => [(lon - O.lon) * O.kx, (lat - O.lat) * O.ky];
 const xy2ll = (x, y) => [O.lat + y / O.ky, O.lon + x / O.kx];
 function inPoly(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) c = !c; } return c; }
-function inBuilding(x, y) { const l = grid.get(Math.floor(x / CELL) + "," + Math.floor(y / CELL)); if (!l) return false; for (const i of l) if (inPoly(x, y, GD.buildings[i])) return true; return false; }
+function inBuilding(x, y) { if (NET_POS && NW && cellAt(x, y) > 0) return false; const l = grid.get(Math.floor(x / CELL) + "," + Math.floor(y / CELL)); if (!l) return false; for (const i of l) if (inPoly(x, y, GD.buildings[i])) return true; return false; }
 const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const norm180 = a => ((a + 540) % 360) - 180;
 const bearing = (x0, y0, x1, y1) => (deg(Math.atan2(x1 - x0, y1 - y0)) + 360) % 360;
@@ -141,7 +142,7 @@ function bump(t, pk) {
 function onMotion(e) {
   const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
   S.lastMotionT = Date.now();
-  S.motionOK = true;
+  S.motionOK = true; yawIn(e, Date.now());
   const t = Date.now(), m = Math.hypot(a.x, a.y, a.z);
   if (SD.prevT && t - SD.prevT > 250) { SD.lost += t - SD.prevT; if (t - SD.prevT > 400) rec("frz", [t, t - SD.prevT]); }
   SD.prevT = t;
@@ -296,7 +297,7 @@ const PF = {
     for (const p of this.P) {
       const hh = rad(h + p.hb + gauss() * 4), L = len == null ? strideNow() * p.s * (1 + gauss() * 0.06) : len * (1 + gauss() * 0.08);
       p.x += L * Math.sin(hh); p.y += L * Math.cos(hh);
-      if (inBuilding(p.x, p.y)) p.w *= 0.02;
+      if (inBuilding(p.x, p.y)) p.w *= 0.02; else if (NET_POS && NW && !cellAt(p.x, p.y)) p.w *= 0.4;   // off the walkable network: less likely (off since device-28)
     }
     // pavement rule: while guiding to a door and walking on its side of the street, stay within ~6 m of the shopfront
     if (G.active && G.door) {
@@ -513,6 +514,189 @@ function facingCheck(door, e) {
   if (e) { r.fused_along_m = +((e.x - door.x) * door.info.fdir[0] + (e.y - door.y) * door.info.fdir[1]).toFixed(2);
            r.fused_out_m = +((e.x - door.x) * door.info.out[0] + (e.y - door.y) * door.info.out[1]).toFixed(2); }
   return r;
+}
+// ================================================================ walking routes (device-28, route test page only)
+// The walkable network is a grid of 1 m squares made from OpenStreetMap (scripts/77_walk_network.py): 0 can't walk, 1 mapped pavement or
+// footpath, 2 small road, 3 main road, 4 crossing, 5 car park or service lane (vehicles), 6 road edge or shop front with no mapped pavement.
+// To the user nothing changes: "Guiding to X, N metres", ticks, distances, arrival. Inside, the ticks point at a spot a few metres ahead
+// on the route (a silent waypoint), never back to one already passed. The route chooses where the tone points; it is never used to
+// move the position. The only new speech: before a road, car park lane or service road the ticks stop and it says what is there.
+const TURN_SPEECH = false;      // turn announcements are built but switched off (user, 21 Dec 2026)
+const NET_POS = false;          // true = the walking map also counts as evidence of where you are (device-24 did this; it adds overconfidence)
+const LOOK = 6;                 // metres ahead on the route that the ticks point at
+let NW = null;
+function loadNet(ak) {
+  NW = null;
+  return getJson(`walk_${ak}.json`).then(j => {
+    if (GUIDE_AREA !== ak) return;
+    const b = atob(j.runs), c = new Uint8Array(j.w * j.h); let k = 0;
+    for (let i = 0; i < b.length; i += 2) { const v = b.charCodeAt(i) | b.charCodeAt(i + 1) << 8, n = v & 8191; c.fill(v >> 13, k, k + n); k += n; }
+    NW = { ak, x0: j.x0, y0: j.y0, w: j.w, h: j.h, c, crossings: j.crossings, places: j.places, doorAt: j.door_at };
+  }).catch(() => logEv("route", "no walking map for this area"));
+}
+const cellAt = (x, y) => { const i = Math.floor(x - NW.x0), j = Math.floor(y - NW.y0); return i < 0 || j < 0 || i >= NW.w || j >= NW.h ? 0 : NW.c[j * NW.w + i]; };
+const FOOTISH = v => v === 1 || v === 6, VEHICLE = v => v >= 2 && v <= 5;
+function along2(x0, y0, x1, y1, f) { const L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(L / 0.45)); for (let i = 0; i <= n; i++) if (f(cellAt(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n)) === false) return false; return true; }
+// a straight line you can walk: pavement all the way, with a little room (0.7 m) on both sides
+const pavementLine = (p, q) => { const L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, nx = -(q[1] - p[1]) / L * 0.7, ny = (q[0] - p[0]) / L * 0.7; return [0, 1, -1].every(k => along2(p[0] + k * nx, p[1] + k * ny, q[0] + k * nx, q[1] + k * ny, v => k ? v > 0 : FOOTISH(v))); };
+const roadBetween = (p, q, lanes = false) => { let n = 0; along2(p[0], p[1], q[0], q[1], v => { if (v === 2 || v === 3 || v === 4 || lanes && v === 5) n++; }); return n >= 4; };   // about 2 m of road (or lane) or more
+function snapWalk(x, y, R = 40) {   // nearest square you can stand on (to start a route from; never used to move the position)
+  let b = null, bd = R; const cx = Math.floor(x), cy = Math.floor(y);
+  for (let r = 0; r <= Math.min(R, bd + 1); r++) for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) { if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+    const v = cellAt(cx + i + 0.5, cy + j + 0.5); if (!FOOTISH(v) && v !== 5) continue; const d = Math.hypot(cx + i + 0.5 - x, cy + j + 0.5 - y) + (v === 5 ? 3 : 0); if (d < bd) { bd = d; b = [cx + i + 0.5, cy + j + 0.5]; } }
+  return b;
+}
+const XCOST = { controlled: 1.5, zebra: 2, marked: 5, uncontrolled: 5, unknown: 5, unmarked: 7, path: 5 };
+function crossingNear(x, y, R = 14) { let b = null, bd = R; for (const c of NW.crossings) { const d = Math.hypot(c.x - x, c.y - y); if (d < bd) { bd = d; b = c; } } return b; }
+function gridPath(a, b, M) {
+  const X0 = Math.max(NW.x0, Math.floor(Math.min(a[0], b[0]) - M)), Y0 = Math.max(NW.y0, Math.floor(Math.min(a[1], b[1]) - M));
+  const W = Math.min(NW.x0 + NW.w, Math.ceil(Math.max(a[0], b[0]) + M)) - X0, H = Math.min(NW.y0 + NW.h, Math.ceil(Math.max(a[1], b[1]) + M)) - Y0; if (W < 2 || H < 2) return null;
+  const C = NW.c, ox = X0 - NW.x0, oy = Y0 - NW.y0, at = (i, j) => i < 0 || j < 0 || i >= W || j >= H ? 0 : C[(j + oy) * NW.w + i + ox];
+  const g = new Float32Array(W * H).fill(Infinity), from = new Int32Array(W * H).fill(-1), done = new Uint8Array(W * H), xc = new Map();
+  const S0 = Math.floor(a[1] - Y0) * W + Math.floor(a[0] - X0), E = Math.floor(b[1] - Y0) * W + Math.floor(b[0] - X0), ex = E % W, ey = (E - ex) / W;
+  const hk = [], hv = []; const push = (k, v) => { let i = hk.length; hk.push(k); hv.push(v); while (i) { const p = (i - 1) >> 1; if (hk[p] <= k) break; hk[i] = hk[p]; hv[i] = hv[p]; i = p; } hk[i] = k; hv[i] = v; };
+  const pop = () => { const v = hv[0], k = hk.pop(), u = hv.pop(), n = hk.length; if (n) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && hk[c + 1] < hk[c]) c++; if (hk[c] >= k) break; hk[i] = hk[c]; hv[i] = hv[c]; i = c; } hk[i] = k; hv[i] = u; } return v; };
+  g[S0] = 0; push(0, S0);
+  // cost per metre: mapped pavement or footpath 1 (a little more at its very edge), road edge or shop front with no mapped pavement 1.6,
+  // car park or service lane 6, small road 10, main road 35, crossing by type
+  while (hk.length) {
+    const u = pop(); if (done[u]) continue; done[u] = 1; if (u === E) break; const x = u % W, y = (u - x) / W;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { if (!i && !j) continue; const v = at(x + i, y + j); if (!v || (i && j && (!at(x + i, y) || !at(x, y + j)))) continue; const n = (y + j) * W + x + i; if (done[n]) continue;
+      let c = 1; if (v === 1) { if (!at(x + i + 1, y + j) || !at(x + i - 1, y + j) || !at(x + i, y + j + 1) || !at(x + i, y + j - 1)) c = 1.4; } else if (v === 6) c = 1.6; else if (v === 5) c = 6; else if (v === 2) c = 10; else if (v === 3) c = 35;
+      else { c = xc.get(n); if (!c) { const q = crossingNear(X0 + x + i + 0.5, Y0 + y + j + 0.5); c = q ? XCOST[q.kind] || 5 : 6; xc.set(n, c); } }
+      const k = g[u] + c * (i && j ? 1.4142 : 1); if (k < g[n]) { g[n] = k; from[n] = u; push(k + Math.hypot(x + i - ex, y + j - ey), n); } } }
+  if (!done[E]) return null;
+  const P = []; for (let u = E; u >= 0; u = from[u]) { const x = u % W; P.push([X0 + x + 0.5, Y0 + (u - x) / W + 0.5, at(x, (u - x) / W)]); } return P.reverse();
+}
+const openLine = (p, q) => along2(p[0], p[1], q[0], q[1], v => v > 0);
+function pull(P, clear = pavementLine) {      // straighten a run of pavement squares: keep only the points where something is in the way
+  const out = [P[0]]; let i = 0; while (i < P.length - 1) { let j = P.length - 1; while (j > i + 1 && !clear(P[i], P[j])) j -= j - i > 40 ? 4 : 1; j = Math.max(j, i + 1); out.push(P[j]); i = j; } return out;
+}
+const spoken = m => { const n = Math.max(1, Math.round(m)); return `${n} metre${n === 1 ? "" : "s"}`; };
+function wallsBeside(x, y, h) { const s = Math.sin(rad(h + 90)), c = Math.cos(rad(h + 90)); let n = 0; for (const k of [-1, 1]) for (let d = 1; d <= 4; d += 0.5) if (inBuilding(x + k * d * s, y + k * d * c)) { n++; break; } return n === 2; }
+function placeName(R, s, end) {   // what the leg after a turn is called (used only if turn announcements are switched on)
+  const h = bearing(...R.at(s + 1), ...R.at(Math.min(end, s + 12))), votes = {}; let square = 0, alley = 0, covered = 0, n = 0;
+  for (let q = s + 3; q <= Math.min(end, s + 18); q += 3) { const [x, y] = R.at(q); n++;
+    if (NW.places.some(p => p.k === "square" && inPoly(x, y, p.pts))) square++; if (wallsBeside(x, y, h)) alley++;
+    if (NW.places.some(p => p.k === "covered" && p.pts.some((v, i) => i && ptSeg(x, y, p.pts[i - 1], v) < 2.5))) covered++;
+    let best = null, bd = 10; GD.streets.forEach(w => { if (!properName(w)) return; for (let i = 1; i < w.pts.length; i++) { const d = ptSeg(x, y, w.pts[i - 1], w.pts[i]); if (d >= bd) continue; const a = Math.abs(norm180(bearing(...w.pts[i - 1], ...w.pts[i]) - h)); if (a < 35 || a > 145) { bd = d; best = w.name; } } });
+    if (best) votes[best] = (votes[best] || 0) + 1; }
+  const top = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
+  if (top && top[1] * 2 >= n) return "onto " + top[0]; if (square * 2 > n) return "into the square"; if (covered * 2 > n || alley * 2 > n) return "into the alley"; return "onto the footpath";
+}
+function ptSeg(x, y, a, b) { const vx = b[0] - a[0], vy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / (vx * vx + vy * vy || 1))); return Math.hypot(a[0] + t * vx - x, a[1] + t * vy - y); }
+const KINDS = { controlled: "controlled crossing", zebra: "zebra crossing", uncontrolled: "uncontrolled crossing", unmarked: "unmarked crossing", marked: "marked crossing", unknown: "crossing", path: "crossing" };   // only what OpenStreetMap records
+const inParking = (x, y) => NW.places.some(p => p.k === "parking" && inPoly(x, y, p.pts));
+function planRoute(d, x, y) {
+  if (!NW || NW.ak !== GUIDE_AREA) return null;
+  const a = snapWalk(x, y), t = NW.doorAt[d.id], b = t && cellAt(t[0], t[1]) ? t : snapWalk(d.x + d.info.out[0] * 1.5, d.y + d.info.out[1] * 1.5, 12); if (!a || !b) return null;
+  let P = null; for (const M of [80, 250, 500]) { P = gridPath(a, b, M); if (P && (M === 500 || !P.some(p => p[2] === 3))) break; } if (!P) return null;    // look further if it had to use a main road
+  // pieces: walkway, road or lane, walkway, ... (a refuge island in the middle belongs to the road)
+  const runs = []; P.forEach(p => { const r = VEHICLE(p[2]); if (!runs.length || runs[runs.length - 1].r !== r) runs.push({ r, p: [] }); runs[runs.length - 1].p.push(p); });
+  for (let i = 1; i < runs.length - 1;) { const q = runs[i]; if ((q.r && q.p.length < 2) || (!q.r && q.p.length < 6)) { runs[i - 1].p.push(...q.p, ...runs[i + 1].p); runs.splice(i, 2); } else i++; }
+  const V = []; const roads = [];
+  runs.forEach(q => { if (q.r) { const i0 = Math.max(0, V.length - 1); V.push(...pull(q.p, openLine)); roads.push({ i: i0, j: V.length, cells: q.p }); } else V.push(...pull(q.p)); });
+  const cum = [0]; for (let i = 1; i < V.length; i++) cum.push(cum[i - 1] + Math.hypot(V[i][0] - V[i - 1][0], V[i][1] - V[i - 1][1])); const len = cum[cum.length - 1];
+  const R = { V, cum, len, s: 0, sp: 0, off: 0, at(s) { s = Math.max(0, Math.min(len, s)); let i = 1; while (i < V.length - 1 && cum[i] < s) i++; if (V.length < 2) return [V[0][0], V[0][1]]; const k = (s - cum[i - 1]) / (cum[i] - cum[i - 1] || 1); return [V[i - 1][0] + k * (V[i][0] - V[i - 1][0]), V[i - 1][1] + k * (V[i][1] - V[i - 1][1])]; } };
+  // each stretch of road or lane: a crossing over it, or a walk along it (lanes only, when there is no walkway)
+  const X = roads.map(q => { const s0 = Math.max(0, cum[Math.max(0, q.i)]), s1 = cum[Math.min(cum.length - 1, q.j)], m = q.cells[q.cells.length >> 1], on = q.cells.some(c => c[2] === 4), c = on ? crossingNear(m[0], m[1]) : null;
+    const road = q.cells.some(c => c[2] === 2 || c[2] === 3), st = streetNear(m[0], m[1], 12, true), lane = !road && !(c && c.road && /Road|Street|Hill|Way|Lane|Avenue|Close/.test(c.road) && streetNear(m[0], m[1], 8, true));
+    const name = c && c.road || st && st.name || null, what = lane ? (inParking(m[0], m[1]) ? "car park lane" : "service road") : null;
+    return { s0, s1, c, road: name, lane: what, along: lane && s1 - s0 > 15 }; });
+  const L = [];
+  if (TURN_SPEECH) { const T = [], ch = []; for (let s = 3; s < len - 2; s += 0.5) { const p = R.at(s), u = R.at(s - 6), v = R.at(s + 6); ch.push([s, norm180(bearing(...p, ...v) - bearing(...u, ...p))]); }
+    for (const c of [...ch].sort((p, q) => Math.abs(q[1]) - Math.abs(p[1]))) { if (Math.abs(c[1]) < 40) break; if (T.every(q => Math.abs(q[0] - c[0]) > 7)) T.push(c); }
+    T.forEach(q => { if (!X.some(z => q[0] >= z.s0 - 6 && q[0] <= z.s1 + 6)) L.push({ kind: "turn", side: q[1] < 0 ? "left" : "right", deg: q[1], s: q[0] }); }); }
+  X.forEach(z => L.push({ kind: z.along ? "along" : "cross", s: z.s0, s0: z.s0, s1: z.s1, crossing: z.c, road: z.road, lane: z.lane }));
+  L.sort((p, q) => p.s - q.s); L.push({ kind: "door", s: len });
+  L.forEach((q, i) => { if (q.kind === "turn") q.onto = placeName(R, q.s, L[i + 1].s); });
+  R.stages = L; R.i = 0; R.turns = L.filter(q => q.kind === "turn").length; return R;
+}
+// what is said before a road, lane or crossing (the ticks stop first). Never when to cross, never that it is safe.
+function crossWords(q) {
+  const k = q.crossing ? KINDS[q.crossing.kind] || "crossing" : null;
+  if (q.kind === "along") return `${q.lane[0].toUpperCase() + q.lane.slice(1)}, no walkway mapped, ${spoken(q.s1 - q.s0)}.`;
+  if (q.lane) return k ? `${q.lane[0].toUpperCase() + q.lane.slice(1)}, ${k} ahead.` : `${q.lane[0].toUpperCase() + q.lane.slice(1)} ahead.`;
+  if (q.road) return k ? `${q.road}, ${k} ahead.` : `${q.road}, no mapped crossing.`;
+  return k ? `${k[0].toUpperCase() + k.slice(1)} ahead.` : "Road ahead, no mapped crossing.";
+}
+const stageGoal = q => q.kind === "door" ? G.door.name : q.kind === "turn" ? `${q.side} turn ${q.onto}` : q.kind === "along" ? `the ${q.lane}` : q.crossing ? `${q.road ? q.road + " " : ""}${KINDS[q.crossing.kind] || "crossing"}` : q.lane ? `the ${q.lane}` : `the kerb${q.road ? " on " + q.road : ""}`;
+function announceRoute(first) {     // only at the start, in the same words as always
+  const R = G.R; logEv("stage_announced", { stage: R.i, kind: R.stages[R.i].kind, metres: +(R.len - R.s).toFixed(1) });
+  if (first) say(`Guiding to ${G.door.name}, ${spoken(R.len - R.s)}.`, true); G.told = true;
+}
+// ---- turning: the gyroscope says how far you have turned (right is +); the compass stands in if there is no gyroscope
+const YAW = []; let yawSum = 0, yawT = 0, yawLog = 0;
+function yawIn(e, t) { const r = e.rotationRate, a = e.accelerationIncludingGravity; if (!r || r.alpha == null || !a) return; const m = Math.hypot(a.x, a.y, a.z) || 1, ios = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? -1 : 1;
+  const up = ios * (r.beta * a.x + r.gamma * a.y + r.alpha * a.z) / m; if (yawT && t - yawT < 250) yawSum -= up * (t - yawT) / 1000; yawT = t; if (!YAW.length || t - YAW[YAW.length - 1][0] > 90) { YAW.push([t, yawSum]); if (YAW.length > 300) YAW.shift(); }
+  const o = yawSince(t - 2500); if (o != null && Math.abs(o) > 50 && t - yawLog > 3000) { yawLog = t; logEv("turn_detected", { deg: Math.round(o), by: "gyroscope" }); } }
+function yawSince(t) { if (!YAW.length || Date.now() - YAW[YAW.length - 1][0] > 1000) return null; const o = YAW.find(v => v[0] >= t) || YAW[0]; return yawSum - o[1]; }
+const HH = []; setInterval(() => { if (S.heading != null) { HH.push([Date.now(), S.heading]); if (HH.length > 150) HH.shift(); } }, 200);
+function hasTurned(w) { const y = yawSince(w.t - 2500), need = Math.max(40, Math.abs(w.deg) * 0.55), k = w.side === "left" ? -1 : 1; if (y != null) return y * k >= need;
+  const o = HH.find(v => v[0] >= w.t - 2500); return !!o && S.heading != null && norm180(S.heading - o[1]) * k >= need; }
+const walkSpeed = () => { const c = cadence(); return c ? c * strideNow() : 1.1; };
+function sayTurn(side, again, pt) { logEv("turn_instruction", { side, again: !!again, at: pt && pt.map(v => +v.toFixed(1)) }); if (TURN_SPEECH) say(side === "left" ? "Turn left" : "Turn right", true); }
+function nextStage() { const R = G.R; if (R.i < R.stages.length - 1) R.i++; logEv("stage", { stage: R.i, kind: R.stages[R.i].kind }); }
+// Which side of a road the position guesses are on, compared with the route: null = can't tell yet
+function otherSide(e, p) { let o = 0, w = 0, ox = 0, oy = 0; const n = PF.P.length; for (let k = 0; k < n; k += 5) { const q = PF.P[k]; w += q.w; if (roadBetween([q.x, q.y], p)) { o += q.w; ox += q.w * q.x; oy += q.w * q.y; } } return { f: w ? o / w : 0, x: o ? ox / o : e.x, y: o ? oy / o : e.y }; }
+function replan(e, why, x = e.x, y = e.y) {      // a new route from where you are now; nothing is said
+  const now = Date.now(); if (G.replanT && now - G.replanT < 6000) return; G.replanT = now; const R = planRoute(G.door, x, y); logEv("route", { why, found: !!R, metres: R && Math.round(R.len), stages: R && R.stages.map(stageGoalFor) }); if (!R) return;
+  G.R = R; G.turn = null;      // what was already said stays said
+}
+const stageGoalFor = q => q.kind === "door" ? "door" : stageGoal(q);
+const posErr = e => Math.max(3 * e.sd, 4);   // replay of the 8 walks (21 Dec): the real error was a median 2.9 times the app's own spread, so allow three times it, and never under 4 m
+// called ten times a second while guiding: where to point, how far, and what to say
+function routeCue(e) {
+  if (!G.R && NW && !(G.tryT && Date.now() - G.tryT < 3000)) { G.tryT = Date.now(); replanFirst(e); }
+  const R = G.R, d = G.door; if (!R) return null; const now = Date.now(), err = posErr(e); G.said = G.said || {};
+  if (G.arrived) { const m = Math.hypot(d.x - e.x, d.y - e.y); return { brg: bearing(e.x, e.y, d.x, d.y), dist: m, total: m, last: true }; }    // arrived: nothing more to announce
+  // where you are along the route: search forward only (a few metres back for wobble); progress R.s never goes back, and moves on
+  // only as far as the position is sure of (the projection minus the real error)
+  let bs = R.sp, bd = 1e9; for (let s = Math.max(0, R.s - 4); s <= Math.min(R.len, R.sp + 30); s += 0.5) { const p = R.at(s), q = Math.hypot(p[0] - e.x, p[1] - e.y) + Math.abs(s - R.sp) * 0.02; if (q < bd) { bd = q; bs = s; } }
+  R.sp = bs; R.off = bd; R.s = Math.max(R.s, Math.min(R.len, bs - err));
+  let q = R.stages[R.i];
+  if (G.quiet) {     // at a road, lane or crossing: ticks off until you are over
+    const w = G.quiet, walked = (S.steps - w.steps) * strideNow(), f0 = R.at(w.s1), need = w.approach + (w.s1 - w.s0) * 0.6;
+    const over = walked >= need && (R.sp >= w.s1 + 1 || !roadBetween([e.x, e.y], f0, true) && Math.hypot(e.x - f0[0], e.y - f0[1]) < 4 + err);
+    if (!over && walked > need + (w.s1 - w.s0) * 1.5 + 10) { G.quiet = null; logEv("crossing_unclear", { road: w.road }); G.replanT = 0; replan(e, "crossing not finished"); return routeAim(e, G.R.stages[G.R.i]); }
+    if (!over) return { quiet: true, dist: 0, total: R.len - R.sp };
+    G.quiet = null; logEv("crossed", { road: w.road, steps: S.steps - w.steps }); R.s = Math.max(R.s, w.s1); nextStage(); nextTick = 0; q = R.stages[R.i];    // the route is not used to move the position
+  }
+  // either side of a road: keep both until one is clearly right
+  if (now - (G.sideT || 0) > 1000) { G.sideT = now; const o = otherSide(e, R.at(Math.min(R.len, R.sp + 2))); const u = G.unsure ? o.f > 0.2 && o.f < 0.85 : o.f > 0.35 && o.f < 0.85; G.sideN = o.f >= 0.8 ? (G.sideN || 0) + 1 : 0; if (u !== !!G.unsure) logEv("which_pavement", u ? "not sure" : "clear"); G.unsure = u; if (G.sideN >= 5) { G.sideN = 0; replan(e, "other side of the road", o.x, o.y); return routeAim(e, G.R.stages[G.R.i]); } }
+  if (!G.told) announceRoute(true);
+  if (G.unsure) { const a = routeAim(e, q); a.flat = true; return a; }
+  // left the route: plan again from where you are (never pull you back to it)
+  if (R.off > Math.max(9, 2 * err)) { if (!G.offT) G.offT = now; if (now - G.offT > 4000) { G.offT = 0; replan(e, "off the route"); return routeAim(e, G.R.stages[G.R.i]); } } else G.offT = 0;
+  // the turn just passed: only watched if turn announcements are on
+  if (TURN_SPEECH && q.kind === "turn" && R.s >= q.s) { sayTurn(q.side, false, R.at(q.s)); nextStage(); q = R.stages[R.i]; }
+  if (q.kind === "along") {        // along a lane with no walkway: said once, ticks carry on
+    const key = "along " + q.lane + " " + R.at(q.s0).map(v => Math.round(v / 25)).join(","); if (!G.said[key] && R.sp >= q.s0 - Math.max(4, err) && R.off < Math.max(6, 2 * err)) { G.said[key] = 1; logEv("along_lane", { lane: q.lane, metres: Math.round(q.s1 - q.s0) }); say(crossWords(q), false); }
+    if (R.s >= q.s1) { nextStage(); q = R.stages[R.i]; }
+  }
+  if (q.kind === "cross") {        // a road or lane to cross ahead: ticks stop and it says what is there
+    const ahead = q.s0 - R.sp;
+    if (ahead <= Math.max(5, err + 2) && R.off < Math.max(6, 2 * err)) {
+      logEv("at_kerb", { road: q.road, lane: q.lane, crossing: q.crossing && q.crossing.id, ahead_m: +ahead.toFixed(1), err_m: +err.toFixed(1) }); say(crossWords(q), true);
+      G.quiet = { steps: S.steps, s0: q.s0, s1: q.s1, road: q.road || q.lane, approach: Math.max(0, ahead) }; return { quiet: true, dist: 0, total: R.len - R.sp };
+    }
+  }
+  return routeAim(e, q);
+}
+function replanFirst(e) { const R = planRoute(G.door, e.x, e.y); logEv("route", { why: "start", found: !!R, metres: R && Math.round(R.len) }); if (R) { G.R = R; logEv("route_stages", R.stages.map(stageGoalFor)); } }
+// where the ticks point: a spot LOOK metres ahead on the route (never behind your progress, never past a kerb still to be announced),
+// brought nearer if a building is in the way. The distance given is what is left of the route.
+function routeAim(e, q) {
+  const R = G.R, total = Math.max(0, R.len - Math.max(R.s, R.sp)), base = Math.max(R.s, R.sp), stop = q.kind === "cross" ? q.s0 : R.len;
+  const last = !R.stages.slice(R.i).some(z => z.kind === "cross"); let s = Math.min(stop, base + LOOK), t = R.at(s);
+  while (s > base + 1 && !clearView(e.x, e.y, t[0], t[1])) { s -= 1; t = R.at(s); }
+  if (last && total < 3 && Math.hypot(G.door.x - e.x, G.door.y - e.y) < 4) t = [G.door.x, G.door.y];
+  const dist = last ? Math.max(total, Math.min(total + R.off, Math.hypot(G.door.x - e.x, G.door.y - e.y))) : total;
+  return { brg: bearing(e.x, e.y, t[0], t[1]), dist, total: dist, last, aim: t };
+}
+function stageNow() {        // MAIN while guiding: as always (door and distance), except while the ticks are stopped at a road: repeat what is there
+  const R = G.R, q = R.stages[R.i]; if (!G.quiet || q.kind === "door") return null;
+  return `${crossWords(q)} ${G.door.name}, ${spoken(R.len - R.sp)}.`;
 }
 
 // ================================================================ stride (no calibration, never from GPS)
@@ -738,16 +922,19 @@ function startGuide(d) {
     stride_m: +strideNow().toFixed(3), stride_source: strideSource(), origin: O };
   logEv("guide_start", d.name); keepAwake();
   nextTick = 0; lastTickT = Date.now();
-  say(`Guiding to ${d.name}.` + (PF.ready() ? "" : LOC.state === "waiting" && !locLate() ? " Finding your position." : " " + locWords()), true);
+  if (!PF.ready()) say(`Guiding to ${d.name}.` + (LOC.state === "waiting" && !locLate() ? " Finding your position." : " " + locWords()), true);
   clearInterval(loop); loop = setInterval(tickLoop, 100);
 }
+const replanLate = () => logEv("route", "walking map not ready");
 function intro() {
   const d = G.door, e = PF.est();
-  say(`${Math.round(Math.hypot(d.x - e.x, d.y - e.y))} metres, ${whereWords(e, d)}.`, false);
+  if (!NW || NW.ak !== GUIDE_AREA) replanLate();
+  routeCue(e); if (!G.told) say(`Guiding to ${d.name}, ${spoken(G.R ? G.R.len - G.R.s : Math.hypot(d.x - e.x, d.y - e.y))}.`, true);
 }
 function spokenUpdate() {
   if (!PF.ready()) { say(`${G.door.name}. ` + (LOC.state === "waiting" && !locLate() ? "Still finding your position." : locWords())); return; }
-  const d = G.door, e = PF.est(), R = route(d, e);
+  if (G.R) { const t = stageNow(); if (t) { say(t); return; } }
+  const d = G.door, e = PF.est(), R = G.R ? routeAim(e, G.R.stages[G.R.i]) : route(d, e);
   say(`${d.name}, ${Math.round(R.dist)} metres` + (S.heading == null ? "" : ", " + steerWords(norm180(R.brg - S.heading))) + ".");
   rec("hint", [Date.now(), +R.dist.toFixed(1), S.heading == null ? null : Math.round(S.heading)]);
 }
@@ -759,19 +946,21 @@ function tickLoop() {
     return;
   }
   if (!G.introDone) { G.introDone = true; intro(); }
-  const e = PF.est(), R = route(d, e), dist = R.dist;
-  const rb = S.heading == null ? 0 : norm180(R.brg - S.heading);
+  const e = PF.est(), Q = routeCue(e), R = Q || route(d, e), dist = Q && !Q.last ? Q.total : R.dist, near = R.dist;   // near = to the next point, dist = to the door
+  if (R.quiet) { nextTick = now; lastTickT = now; return; }                  // at a crossing: silent until you are over
+  const rb = R.flat ? null : S.heading == null ? 0 : norm180(R.brg - S.heading);
   if (now - (G.lastEstRec || 0) > 1000) { G.lastEstRec = now; rec("est", [now, +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]); }
   const moved = PF.stepsSinceReset > 2 || now - G.t0 > 8000;
   if (moved) G.minDist = Math.min(G.minDist, dist);
   if (G.arrived && dist > 4) { G.arrived = false; G.minDist = dist; logEv("arrival_undone", +dist.toFixed(1)); }
   if (!G.arrived && !SPEAKING && now + 100 >= nextTick) {
     if (nextTick < now - 50) nextTick = now;
-    beep(pitchFor(rb), 0.07, 0.6, Math.max(0, (nextTick - now) / 1000), "triangle", "tick " + Math.round(rb) + "deg " + dist.toFixed(1) + "m gap" + tickGap(dist));
-    lastTickT = now; nextTick += tickGap(dist);
+    beep(rb == null ? 440 : pitchFor(rb), 0.07, 0.6, Math.max(0, (nextTick - now) / 1000), "triangle", "tick " + (rb == null ? "side unknown" : Math.round(rb) + "deg") + " " + near.toFixed(1) + "m gap" + tickGap(near));
+    lastTickT = now; nextTick += tickGap(near);
   }
   const band = dist > 20 ? 99 : dist > 10 ? 20 : dist > 5 ? 10 : 5;
-  if (G.lastBand == null) G.lastBand = band; else if (band < G.lastBand) { G.lastBand = band; say(`${d.name}, ${Math.round(dist)} metres.`, false); }
+  if (G.lastBand == null) G.lastBand = band; else if (band < G.lastBand) { G.lastBand = band; say(`${d.name}, ${Math.round(dist)} metres.`, false); }   // distance along the route
+  if (Q && (!Q.last || Q.flat)) return;    // a road still to cross, or not sure which side of it you are: no arrival yet
   // arrival: within 1.5 m, or you got within 3 m and are now walking away from it (you've reached and passed it)
   if (!G.arrived && moved) {
     if (dist < 1.5) arrive("within_1_5m", e, dist);
@@ -797,7 +986,7 @@ function endAttempt(outcome) {
 setInterval(() => {
   if (!G.active) return;
   if (!loop) { loop = setInterval(tickLoop, 100); logEv("watchdog", "guide loop restarted"); }
-  if (SPEAKING || G.arrived) return;
+  if (SPEAKING || G.arrived || G.quiet) return;
   const now = Date.now(), quiet = now - Math.max(lastTickT, speechEndT);
   if (quiet > 3000) {
     rec("snd", [now, "watchdog_restart", 0, AC ? AC.state : "no_audio"]); logEv("watchdog_audio_restart", { quiet_ms: quiet, audio: AC ? AC.state : null });
@@ -950,8 +1139,8 @@ function mainDouble() {   // which way am I facing?
   if (!G.active) { say(whereWords2()); return; }
   if (S.heading == null || !compassLive()) { say("I don't know which way you're facing yet."); return; }
   if (DEV.state === "guiding" && G.active && PF.ready()) {
-    const d = G.door, e = PF.est(), rb = norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
-    say(`${d.name}, ${clockOf(rb)} o'clock, ${Math.round(Math.hypot(d.x - e.x, d.y - e.y))} metres.`);
+    const d = G.door, e = PF.est(), q = G.R && G.R.stages[G.R.i], R = q ? routeAim(e, q) : route(d, e), rb = norm180(R.brg - S.heading), w = d.name;   // the route point is never named
+    say(`${w[0].toUpperCase() + w.slice(1)}, ${clockOf(rb)} o'clock, ${spoken(R.dist)}.`);
   } else say(`Facing ${cardOf(S.heading)}.`);
 }
 function mainHold() {
@@ -1071,7 +1260,15 @@ map.on("load", () => { styleReady = true;
   ourBuildings(); });
 // Draw the same OpenStreetMap building outlines the door estimates were made from, flat, so every pin sits on its wall.
 let bldFor = null;
+let crossFor = null;      // the crossings from OpenStreetMap: small blue dots, for looking at (filled = controlled or zebra)
+function drawCrossings() {
+  crossFor = NW.ak; const fc = { type: "FeatureCollection", features: NW.crossings.map(c => { const [la, lo] = xy2ll(c.x, c.y); return { type: "Feature", properties: { k: c.kind }, geometry: { type: "Point", coordinates: [lo, la] } }; }) };
+  if (map.getSource("crossings")) { map.getSource("crossings").setData(fc); return; }
+  map.addSource("crossings", { type: "geojson", data: fc });
+  map.addLayer({ id: "crossings", type: "circle", source: "crossings", minzoom: 14.5, paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 15, 3, 19, 7], "circle-stroke-width": 2, "circle-stroke-color": "#0a5bd3", "circle-color": ["match", ["get", "k"], ["controlled", "zebra"], "#0a5bd3", "#ffffff"] } });
+}
 function ourBuildings() {
+  // crossing dots on the map: test pages only (no new things on the live map without asking)
   if (!styleReady || bldFor === GUIDE_AREA) return; if (!GD) { setTimeout(ourBuildings, 200); return; }
   bldFor = GUIDE_AREA;
   const fc = { type: "FeatureCollection", features: GD.buildings.map(r => ({ type: "Feature", properties: {},
@@ -1243,5 +1440,5 @@ Promise.all(Object.keys(AREAS).map(k => getJson(AREAS[k].doors).then(fc =>
   .then(lists => { features = [].concat(...lists); if (!features.length) toast("Could not load the door estimates"); drawPins(); });
 
 window.Waychain = { PF, S, G: () => G, DEV, pitchFor, tickGap, get SPEAKING() { return SPEAKING; }, doorsList, nearest, startGuide, onStep, onGps, ll2xy, xy2ll, prefs, idbReady, loadAll, persist,
-  strideNow, pullTo, atDoorConfirmed, _testStopLoop: () => { clearInterval(loop); loop = null; }, _testAudio: () => AC, map, get GD() { return GD; }, mainClick, mainDouble, mainHold, move, atDoorStart, P, pressDown, pressUp, CORNER_LOG };
+  strideNow, pullTo, atDoorConfirmed, planRoute, stageGoalFor, inBuilding, cellAt, get NW() { return NW; }, _testStopLoop: () => { clearInterval(loop); loop = null; }, _testAudio: () => AC, map, get GD() { return GD; }, mainClick, mainDouble, mainHold, move, atDoorStart, P, pressDown, pressUp, CORNER_LOG };
 })();
