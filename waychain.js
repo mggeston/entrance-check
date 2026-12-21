@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-22";
+const BUILD = "device-23";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -845,7 +845,7 @@ function atDoorConfirmed(d) {
 }
 
 // ================================================================ the device: BACK, MAIN, NEXT
-const DEV = { state: "idle", list: [], idx: 0 };   // state: idle | list | guiding | pick
+const DEV = { state: "idle", list: [], idx: 0 };   // state: idle | guiding | pick. Doors to guide to are chosen on the map only (device-23)
 function devLog(what) { rec("btn", [Date.now(), what, DEV.state]); }
 function clickSnd() { beep(1800, 0.012, 0.25, 0, "square", "press_click"); }
 // Sound plan: press = click; double = 2 equal beeps; triple = 3 equal beeps; hold = 1 long low tone.
@@ -853,15 +853,12 @@ function clickSnd() { beep(1800, 0.012, 0.25, 0, "square", "press_click"); }
 function holdSnd() { beep(392, 0.3, 0.35, 0, "sine", "hold_confirm"); }
 function doubleSnd() { beep(1047, 0.05, 0.3, 0, "sine", "double_confirm"); beep(1047, 0.05, 0.3, 0.09, "sine", "double_confirm"); }
 function tripleSnd() { [0, 0.09, 0.18].forEach(t => beep(1047, 0.05, 0.3, t, "sine", "triple_confirm")); }
-const itemWords = d => { const m = distTo(d); return d.name + (m == null ? "" : `, ${Math.round(m)} metres`); };
-function makeList() { DEV.list = nearest(10); DEV.idx = 0; return DEV.list.length; }
 function noPosition() { askAgain("button"); if (LOC.state !== "ok" && (LOC.state !== "waiting" || locLate())) { say(locWords()); return; } say(GD ? "Finding your position. Try again in a moment." : "Still loading the map. Try again in a moment."); }
 function mainClick() {
   if (DEV.state === "pick") { const d = DEV.list[DEV.idx]; DEV.state = "idle"; atDoorConfirmed(d); say(`Saved: at ${d.name}.`); return; }
   if (DEV.state === "guiding") { spokenUpdate(); return; }
-  if (DEV.state === "list" && DEV.list[DEV.idx]) { DEV.state = "guiding"; startGuide(DEV.list[DEV.idx]); return; }
-  if (!makeList()) { noPosition(); return; }
-  DEV.state = "list"; say("Doors nearby: " + DEV.list.slice(0, 5).map(itemWords).join(". ") + ".");
+  if (!whereAmI()) askAgain("button");
+  say(whereWords2());                                    // not guiding: where you are (the same as pressing twice)
 }
 // MAIN twice when not guiding: which way you face, the named roads beside you, and the nearest corner.
 const properName = s => s.name !== s.kind && s.name !== "footway";
@@ -962,18 +959,17 @@ function mainHold() {
   say("Map."); showMap();
 }
 function move(k) {
-  if (DEV.state === "guiding") return;                 // NEXT and BACK do nothing while guiding (only the click)
-  if (DEV.state === "idle") { if (!makeList()) { noPosition(); return; } DEV.state = "list"; }
-  else { const n = DEV.list.length; if (!n) return; DEV.idx = (DEV.idx + k + n) % n; }
-  const d = DEV.list[DEV.idx]; say(DEV.state === "pick" ? d.name : itemWords(d));
+  if (DEV.state !== "pick") return;                    // NEXT and BACK only choose which door you are at (otherwise just the click)
+  { const n = DEV.list.length; if (!n) return; DEV.idx = (DEV.idx + k + n) % n; }
+  const d = DEV.list[DEV.idx]; say(d.name);
 }
-function atDoorStart() {
+function atDoorStart(quiet) {     // quiet: VoiceOver reads the list itself
   DEV.before = DEV.state === "pick" ? DEV.before : DEV.state;
   let L = nearest(8);
   if (G.active && G.door) L = [G.door].concat(L.filter(x => x.id !== G.door.id)).slice(0, 8);
   if (!L.length) { noPosition(); return; }
   DEV.state = "pick"; DEV.list = L; DEV.idx = 0;
-  say("Which door? " + L.slice(0, 4).map(d => d.name).join(". ") + ".");
+  if (!quiet) say("Which door? " + L.slice(0, 4).map(d => d.name).join(". ") + ".");
 }
 // press patterns: click, MAIN double-click, NEXT triple-click, hold 1.5 s
 const HOLD_MS = 1500, MULTI_MS = 380, TRIPLE_GAP = 450;
@@ -1009,7 +1005,39 @@ function mapBtnState() { const b = $("dMapBtn"); if (b) b.hidden = !!(G.active |
 setInterval(() => { const l = $("dLed"); if (!l) return; l.className = "led " + (G.active ? (PF.ready() ? "guiding" : "finding") : DEV.state === "pick" ? "pick" : ""); mapBtnState(); }, 300);
 
 // ================================================================ screens
-function showDevice(intro) { $("dIntro").hidden = !intro; $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("devScreen").classList.add("on"); $("devScreen").removeAttribute("aria-hidden"); closeCard(); setTimeout(() => $(intro ? "dIntro" : "dMain").focus(), 50); }
+function showDevice() { $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("devScreen").classList.add("on"); $("devScreen").removeAttribute("aria-hidden"); closeCard(); voDraw(); setTimeout(() => $("voTitle").focus({ preventScroll: true }), 50); }
+
+// ================================================================ VoiceOver: a plain button for each action
+// The picture of the device is for looking at and touching. VoiceOver gets these instead (hidden from view, like the door
+// list on the map). They call the same functions as the presses, so both ways always do the same thing.
+let voWait = null;
+function voDraw() {
+  if (voWait) return;                                     // still speaking after a press: leave the buttons where they are for now
+  const pick = DEV.state === "pick", on = !!(G.active || pendingStart), box = $("voPick");
+  $("voMain").hidden = pick; box.hidden = !pick;
+  $("voDoor").hidden = $("voStop").hidden = $("voAt").hidden = $("voHelp").hidden = !on;   // not guiding: only Where am I, Map, and Export after a walk
+  const key = pick ? DEV.list.map(d => d.id).join(",") : ""; if (box.dataset.key === key) return; box.dataset.key = key;
+  const L = $("voDoors"); L.textContent = "";
+  if (pick) DEV.list.forEach(d => { const b = document.createElement("button"); b.className = "sr"; b.textContent = d.name;
+    b.onclick = () => voPress("saved", () => { if (DEV.state !== "pick") return; const i = DEV.list.findIndex(x => x.id === d.id); if (i < 0) return; DEV.idx = i; mainClick(); voThen("voTitle"); }); L.appendChild(b); });
+}
+function voPress(what, f) { if (voWait) return; beginNow(); clickSnd(); flashLed(); devLog("vo_" + what); f(); mapBtnState(); voDraw(); }
+// a button that disappears once pressed: wait for the app to finish speaking, then change the buttons and move VoiceOver
+function voThen(id) {
+  const t0 = Date.now(); clearInterval(voWait);
+  voWait = setInterval(() => { const t = Date.now() - t0; if (t < 300 || SPEAKING && t < 4000) return;
+    clearInterval(voWait); voWait = null; voDraw(); if ($("devScreen").classList.contains("on")) $(id).focus({ preventScroll: true }); }, 100);
+}
+$("voDoor").onclick = () => voPress("where_is_door", () => { if (G.active) spokenUpdate(); });
+$("voWhere").onclick = () => voPress("where_am_i", () => say(whereWords2()));
+$("voAt").onclick = () => voPress("at_door", () => { atDoorStart(true); if (DEV.state === "pick") { voDraw(); setTimeout(() => $("voPickTitle").focus({ preventScroll: true }), 50); } });
+$("voStop").onclick = () => voPress("stop", () => { if (DEV.state === "guiding") { mainHold(); voThen("voTitle"); } });
+$("voCancel").onclick = () => voPress("cancel", () => { if (DEV.state === "pick") { mainHold(); voThen("voTitle"); } });
+$("voHelp").onclick = () => { $("dHelp").classList.add("open"); $("devScreen").inert = true; setTimeout(() => $("dHelpTitle").focus(), 50); };
+function closeHelp() { $("dHelp").classList.remove("open"); $("devScreen").inert = false; setTimeout(() => $("voHelp").focus({ preventScroll: true }), 50); }
+$("dHelpClose").onclick = $("dHelpTop").onclick = closeHelp;
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dHelp").classList.contains("open")) closeHelp(); });
+setInterval(() => { if ($("devScreen").classList.contains("on")) voDraw(); }, 300);
 function showMap() { if (pendingStart) { clearTimeout(pendingStart.h); pendingStart = null; } $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); setTimeout(() => $("srIntro").focus({ preventScroll: true }), 50); }
 bindButton($("dMain"), "MAIN"); bindButton($("dNext"), "NEXT"); bindButton($("dBack"), "BACK");
 
@@ -1129,7 +1157,7 @@ setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); re
 $("btnLocate").onclick = () => { const me = myLL(); if (!me) { centred = false; askAgain("my location"); locTell(); return; }
   tellVO("The map now shows where you are."); centred = true; drawMe(); map.flyTo({ center: [me.lon, me.lat], zoom: Math.max(map.getZoom(), 17), duration: 800 }); };
 // "Waychain": the device without guiding. NEXT, BACK and MAIN choose from the doors near you.
-$("btnDevice").onclick = () => { startSensors(); askAgain("waychain"); const k = areaHere(); if (k) loadGuide(k).catch(() => toast("Could not load the map data. Check your connection and try again.")); DEV.state = "idle"; showDevice(false); };
+$("btnDevice").onclick = () => { startSensors(); askAgain("waychain"); const k = areaHere(); if (k) loadGuide(k).catch(() => toast("Could not load the map data. Check your connection and try again.")); DEV.state = "idle"; showDevice(); };
 let selViaSR = false;
 function guideLabel() { if (sel) $("cGuide").setAttribute("aria-label", `Guide to ${sel.properties.name}` + (pinMeta(sel) ? `, ${pinMeta(sel)}` : "") + ". Double-tap to start."); }
 function openCard(f, viaSR) {
@@ -1143,9 +1171,8 @@ function closeCard() { $("card").classList.remove("open"); sel = null; Object.va
 // closing the pop-up puts VoiceOver back on the door you had chosen
 $("cClose").onclick = () => { const b = selViaSR && sel && [...$("srList").children].find(n => n.dataset.id === sel.properties.id); closeCard(); if (b) setTimeout(() => b.focus({ preventScroll: true }), 50); };
 map.on("click", closeCard);
-// VoiceOver: the guide screen's instructions are read first; guiding starts when they end (or at the first button press)
+// VoiceOver: guiding starts after a moment, so the app doesn't talk over VoiceOver reading the page's title (or at the first press)
 let pendingStart = null, swallowUntil = 0;
-function introSecs() { const w = ($("dIntro").textContent || "").split(/\s+/).length; return 2 + w / 3; }   // VoiceOver reads about 3 words a second
 function beginNow() { if (!pendingStart) return; const f = pendingStart; pendingStart = null; clearTimeout(f.h); f.go(); }
 ["pointerdown", "pointerup", "touchstart", "touchend", "mousedown", "mouseup", "click", "keydown"].forEach(t =>
   $("devScreen").addEventListener(t, e => {
@@ -1158,9 +1185,9 @@ $("cGuide").onclick = () => {
   const area = Object.keys(AREAS).find(k => DOOR_AREA[f.properties.id] === k) || AREA;
   loadGuide(area).then(() => {
     const d = doorsList().find(x => x.id === f.properties.id); if (!d) { toast("No guidance data for this door"); return; }
-    showDevice(true); DEV.state = "guiding";
+    DEV.state = "guiding"; showDevice();
     if (!vo) { startGuide(d); return; }
-    pendingStart = { go: () => startGuide(d) }; pendingStart.h = setTimeout(beginNow, introSecs() * 1000);
+    pendingStart = { go: () => startGuide(d) }; pendingStart.h = setTimeout(beginNow, 1500); voDraw();
   }).catch(() => toast("Could not load the map data. Check your connection and try again."));
 };
 
