@@ -5,12 +5,13 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-18";
-// Three areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
+const BUILD = "device-19";
+// Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
 const AREAS = { stalbans: { name: "St Albans", guide: "guide_data.json", doors: "entrances.geojson", lat: 51.7525, lon: -0.3386 },
-                ely: { name: "Ely", guide: "guide_data_ely.json", doors: "entrances_ely.geojson", lat: 52.3985, lon: 0.2635 } };
+                ely: { name: "Ely", guide: "guide_data_ely.json", doors: "entrances_ely.geojson", lat: 52.3985, lon: 0.2635 },
+                berkhamsted: { name: "Berkhamsted", guide: "guide_data_berkhamsted.json", doors: "entrances_berkhamsted.geojson", lat: 51.7605, lon: -0.5650 } };
 let AREA = (() => { const q = new URLSearchParams(location.search).get("area"), s = localStorage.getItem("waychain-area");
   if (q && AREAS[q]) { localStorage.setItem("waychain-area", q); return q; } return AREAS[s] ? s : "stalbans"; })();
 const $ = id => document.getElementById(id);
