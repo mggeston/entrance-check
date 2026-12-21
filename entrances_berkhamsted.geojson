@@ -173,16 +173,16 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.5640576,
-     51.760121
+     -0.5640733,
+     51.7601263
     ]
    },
    "properties": {
     "name": "Civic Centre",
-    "method": "learned",
-    "confidence": 0.3,
-    "confidence_colour": "red",
-    "status": "frontage only",
+    "method": "image-relative",
+    "confidence": 0.68,
+    "confidence_colour": "orange",
+    "status": "door",
     "id": "node/297361585-v2",
     "osm_id": "node/297361585",
     "version": "v2",
@@ -190,9 +190,9 @@
     "building_type": "single building",
     "street": null,
     "category": "amenity=townhall",
-    "p_right_unit": 0.9,
+    "p_right_unit": 0.95,
     "p_right_side": 1.0,
-    "p_position_along": 0.33,
+    "p_position_along": 0.71,
     "unit_id": "U499201-207801",
     "building_id": "way/1355159175",
     "inspire_ids": [],
@@ -215,9 +215,9 @@
     ],
     "side_warning": null,
     "methods_considered": [
-     "learned"
+     "image-relative"
     ],
-    "photos_checked": 3,
+    "photos_checked": 4,
     "sources": [
      {
       "key": "osm",
@@ -226,13 +226,21 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "osm_door_model",
-      "name": "Learned door-position model, trained on 16,668 mapped shop and business entrances in England from OpenStreetMap (read through OpenStreetMap US's Layercake and the Overpass API)",
-      "licence": "ODbL 1.0",
-      "attribution": "(c) OpenStreetMap contributors"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "door_from_left_m": 8.6
+    "image": {
+     "title": "commons/93683dba23",
+     "page": "https://commons.wikimedia.org/wiki/File:Civic_Centre,_161_High_Street,_Berkhamsted.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 4.0",
+     "author": "Richard Kelly",
+     "date": "2021-12-22 10:36:38"
+    },
+    "reading_note": "arched entrance under the Civic Centre sign, head-on, slant corrected"
    }
   },
   {
@@ -348,7 +356,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 3,
+    "photos_checked": 4,
     "sources": [
      {
       "key": "osm",
@@ -418,7 +426,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 13,
+    "photos_checked": 16,
     "sources": [
      {
       "key": "osm",
@@ -483,7 +491,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 5,
+    "photos_checked": 15,
     "sources": [
      {
       "key": "osm",
@@ -545,7 +553,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 12,
+    "photos_checked": 18,
     "sources": [
      {
       "key": "osm",
@@ -612,7 +620,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 15,
+    "photos_checked": 20,
     "sources": [
      {
       "key": "osm",
@@ -682,8 +690,8 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.5617247,
-     51.7635843
+     -0.5618037,
+     51.7631208
     ]
    },
    "properties": {
@@ -703,7 +711,7 @@
     "p_right_side": 1.0,
     "p_position_along": 0.9,
     "unit_id": "U499342-208203",
-    "building_id": "way/167014169",
+    "building_id": "way/167014532",
     "inspire_ids": [],
     "uprns": [
      "10014239378",
@@ -712,18 +720,18 @@
     ],
     "frontage_length_m": 8.5,
     "frontage_start": [
-     -0.5618612875474563,
-     51.763724495586835
+     -0.5618285875477992,
+     51.763081595586335
     ],
     "frontage_end": [
-     -0.5617246875474684,
-     51.7635842955867
+     -0.5618036875477659,
+     51.76312079558637
     ],
     "side_warning": null,
     "methods_considered": [
      "osm-entrance"
     ],
-    "photos_checked": 6,
+    "photos_checked": 8,
     "sources": [
      {
       "key": "osm",
@@ -733,7 +741,7 @@
      }
     ],
     "osm_entrance": {
-     "osm_id": "node/4185278786",
+     "osm_id": "node/1784097789",
      "tags": {
       "entrance": "main",
       "railway": "train_station_entrance"
@@ -746,16 +754,16 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.5628766,
-     51.7597202
+     -0.5628933,
+     51.7597259
     ]
    },
    "properties": {
     "name": "Swan Youth Centre",
-    "method": "learned",
-    "confidence": 0.35,
-    "confidence_colour": "red",
-    "status": "frontage only",
+    "method": "image-relative",
+    "confidence": 0.64,
+    "confidence_colour": "orange",
+    "status": "door",
     "id": "node/4184576116-v2",
     "osm_id": "node/4184576116",
     "version": "v2",
@@ -763,9 +771,9 @@
     "building_type": "corner",
     "street": null,
     "category": "amenity=community_centre",
-    "p_right_unit": 1.0,
+    "p_right_unit": 0.95,
     "p_right_side": 1.0,
-    "p_position_along": 0.35,
+    "p_position_along": 0.67,
     "unit_id": "U499284-207758",
     "building_id": "way/1594199848",
     "inspire_ids": [],
@@ -784,9 +792,9 @@
     ],
     "side_warning": null,
     "methods_considered": [
-     "learned"
+     "image-relative"
     ],
-    "photos_checked": 4,
+    "photos_checked": 5,
     "sources": [
      {
       "key": "osm",
@@ -795,13 +803,21 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "osm_door_model",
-      "name": "Learned door-position model, trained on 16,668 mapped shop and business entrances in England from OpenStreetMap (read through OpenStreetMap US's Layercake and the Overpass API)",
-      "licence": "ODbL 1.0",
-      "attribution": "(c) OpenStreetMap contributors"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "door_from_left_m": 10.8
+    "image": {
+     "title": "commons/14b60dea12",
+     "page": "https://commons.wikimedia.org/wiki/File:The_Swan_public_house,_139_High_Street,_Berkhamsted,_October_2022.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 4.0",
+     "author": "No Swan So Fine",
+     "date": "2022-10-30"
+    },
+    "reading_note": "open white-framed door of the old Swan, slant corrected"
    }
   },
   {
@@ -876,14 +892,14 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.5618056,
-     51.7631178
+     -0.5620604,
+     51.7630895
     ]
    },
    "properties": {
     "name": "Berkhamsted Fish Bar",
-    "method": "learned",
-    "confidence": 0.56,
+    "method": "image-relative",
+    "confidence": 0.71,
     "confidence_colour": "orange",
     "status": "door",
     "id": "node/4633732183-v2",
@@ -893,9 +909,9 @@
     "building_type": "corner",
     "street": "Lower Kings Road",
     "category": "amenity=fast_food",
-    "p_right_unit": 0.9,
+    "p_right_unit": 0.95,
     "p_right_side": 1.0,
-    "p_position_along": 0.62,
+    "p_position_along": 0.75,
     "unit_id": "U499338-208132",
     "building_id": "way/167014532",
     "inspire_ids": [],
@@ -905,20 +921,20 @@
      "200004059194",
      "200004059193"
     ],
-    "frontage_length_m": 8.7,
+    "frontage_length_m": 16.2,
     "frontage_start": [
-     -0.5618285875477992,
-     51.763081595586335
+     -0.5620932875479159,
+     51.76309749558632
     ],
     "frontage_end": [
-     -0.5617825875477365,
-     51.76315399558639
+     -0.5618742875478417,
+     51.763044095586324
     ],
     "side_warning": null,
     "methods_considered": [
-     "learned"
+     "image-relative"
     ],
-    "photos_checked": 6,
+    "photos_checked": 16,
     "sources": [
      {
       "key": "osm",
@@ -927,13 +943,21 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "osm_door_model",
-      "name": "Learned door-position model, trained on 16,668 mapped shop and business entrances in England from OpenStreetMap (read through OpenStreetMap US's Layercake and the Overpass API)",
-      "licence": "ODbL 1.0",
-      "attribution": "(c) OpenStreetMap contributors"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "door_from_left_m": 4.3
+    "image": {
+     "title": "commons/a6df69d6ed",
+     "page": "https://commons.wikimedia.org/wiki/File:Berkhamsted_Fish_Bar,_Station_House,_Lower_Kings_Road,_Berkhamsted,_November_2025.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 4.0",
+     "author": "No Swan So Fine",
+     "date": "2025-11-11"
+    },
+    "reading_note": "white glazed door at the far left under the Fish Bar sign; wall settled by the Fish Bar windows on the station front in 3c8448a288"
    }
   },
   {
@@ -987,7 +1011,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 3,
+    "photos_checked": 4,
     "sources": [
      {
       "key": "osm",
@@ -2087,7 +2111,7 @@
      "image-relative",
      "osm-entrance"
     ],
-    "photos_checked": 149,
+    "photos_checked": 150,
     "sources": [
      {
       "key": "osm",
@@ -2215,7 +2239,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 0,
+    "photos_checked": 1,
     "sources": [
      {
       "key": "osm",
@@ -2279,7 +2303,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 0,
+    "photos_checked": 1,
     "sources": [
      {
       "key": "osm",
@@ -2302,16 +2326,16 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.5740533,
-     51.761741
+     -0.5743776,
+     51.7618497
     ]
    },
    "properties": {
     "name": "All Saints",
-    "method": "learned",
-    "confidence": 0.12,
+    "method": "image-relative",
+    "confidence": 0.48,
     "confidence_colour": "red",
-    "status": "frontage only",
+    "status": "door",
     "id": "way/284591213-v2",
     "osm_id": "way/284591213",
     "version": "v2",
@@ -2319,9 +2343,9 @@
     "building_type": "corner",
     "street": "Shrublands Road",
     "category": "amenity=place_of_worship",
-    "p_right_unit": 1.0,
+    "p_right_unit": 0.95,
     "p_right_side": 1.0,
-    "p_position_along": 0.12,
+    "p_position_along": 0.51,
     "unit_id": "U498498-207973",
     "building_id": "way/284591213",
     "inspire_ids": [
@@ -2343,9 +2367,9 @@
     ],
     "side_warning": null,
     "methods_considered": [
-     "learned"
+     "image-relative"
     ],
-    "photos_checked": 1,
+    "photos_checked": 3,
     "sources": [
      {
       "key": "osm",
@@ -2354,13 +2378,21 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "osm_door_model",
-      "name": "Learned door-position model, trained on 16,668 mapped shop and business entrances in England from OpenStreetMap (read through OpenStreetMap US's Layercake and the Overpass API)",
-      "licence": "ODbL 1.0",
-      "attribution": "(c) OpenStreetMap contributors"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "door_from_left_m": 28.9
+    "image": {
+     "title": "commons/5d9b4b4e81",
+     "page": "https://commons.wikimedia.org/wiki/File:Church_of_All_Saints,_Berkhamsted,_February_2024_02.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 4.0",
+     "author": "No Swan So Fine",
+     "date": "2024-02-02"
+    },
+    "reading_note": "same arched porch at the far west end, second photo"
    }
   },
   {
@@ -2677,7 +2709,7 @@
     "methods_considered": [
      "osm-entrance"
     ],
-    "photos_checked": 0,
+    "photos_checked": 1,
     "sources": [
      {
       "key": "osm",
@@ -2750,7 +2782,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 0,
+    "photos_checked": 1,
     "sources": [
      {
       "key": "osm",
@@ -4050,14 +4082,14 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.5706306,
-     51.7621754
+     -0.5706313,
+     51.7621756
     ]
    },
    "properties": {
     "name": "Quaker Meeting House",
-    "method": "learned",
-    "confidence": 0.95,
+    "method": "image-relative",
+    "confidence": 0.88,
     "confidence_colour": "green",
     "status": "door",
     "id": "way/396441568-v2",
@@ -4067,9 +4099,9 @@
     "building_type": "corner",
     "street": "High Street",
     "category": "amenity=place_of_worship",
-    "p_right_unit": 1.0,
+    "p_right_unit": 0.95,
     "p_right_side": 1.0,
-    "p_position_along": 0.95,
+    "p_position_along": 0.92,
     "unit_id": "U498737-208020",
     "building_id": "way/396441568",
     "inspire_ids": [
@@ -4078,7 +4110,7 @@
     "uprns": [
      "100081183303"
     ],
-    "frontage_length_m": 5.2,
+    "frontage_length_m": 4.7,
     "frontage_start": [
      -0.5706020875525049,
      51.762164295585606
@@ -4089,9 +4121,9 @@
     ],
     "side_warning": null,
     "methods_considered": [
-     "learned"
+     "image-relative"
     ],
-    "photos_checked": 0,
+    "photos_checked": 9,
     "sources": [
      {
       "key": "osm",
@@ -4100,13 +4132,21 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "osm_door_model",
-      "name": "Learned door-position model, trained on 16,668 mapped shop and business entrances in England from OpenStreetMap (read through OpenStreetMap US's Layercake and the Overpass API)",
-      "licence": "ODbL 1.0",
-      "attribution": "(c) OpenStreetMap contributors"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "door_from_left_m": 2.3
+    "image": {
+     "title": "commons/1b1d3cd513",
+     "page": "https://commons.wikimedia.org/wiki/File:Friends_Meeting_House,_High_Street,_Berkhamsted_01.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 4.0",
+     "author": "No Swan So Fine",
+     "date": "2022-10-30"
+    },
+    "reading_note": "yellow double door in the porch, head-on"
    }
   },
   {
@@ -4443,15 +4483,15 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.5642292,
-     51.7594794
+     -0.5642278,
+     51.7594808
     ]
    },
    "properties": {
     "name": "Gobstoppers Theatre Company Drama Studio",
-    "method": "learned",
-    "confidence": 0.56,
-    "confidence_colour": "orange",
+    "method": "image-relative",
+    "confidence": 0.84,
+    "confidence_colour": "green",
     "status": "door",
     "id": "way/404708918-v2",
     "osm_id": "way/404708918",
@@ -4460,9 +4500,9 @@
     "building_type": "corner",
     "street": null,
     "category": "amenity=studio",
-    "p_right_unit": 1.0,
+    "p_right_unit": 0.95,
     "p_right_side": 1.0,
-    "p_position_along": 0.56,
+    "p_position_along": 0.89,
     "unit_id": "U499182-207730",
     "building_id": "way/404708918",
     "inspire_ids": [
@@ -4471,7 +4511,7 @@
     "uprns": [
      "200004059671"
     ],
-    "frontage_length_m": 8.8,
+    "frontage_length_m": 15.5,
     "frontage_start": [
      -0.5642637875509949,
      51.75944599558351
@@ -4482,9 +4522,9 @@
     ],
     "side_warning": null,
     "methods_considered": [
-     "learned"
+     "image-relative"
     ],
-    "photos_checked": 1,
+    "photos_checked": 4,
     "sources": [
      {
       "key": "osm",
@@ -4493,13 +4533,21 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "osm_door_model",
-      "name": "Learned door-position model, trained on 16,668 mapped shop and business entrances in England from OpenStreetMap (read through OpenStreetMap US's Layercake and the Overpass API)",
-      "licence": "ODbL 1.0",
-      "attribution": "(c) OpenStreetMap contributors"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "door_from_left_m": 4.4
+    "image": {
+     "title": "commons/e62bc5f143",
+     "page": "https://commons.wikimedia.org/wiki/File:Gable_Hall,_Prince_Edward_Street,_Berkhamsted,_December_2025.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 4.0",
+     "author": "No Swan So Fine",
+     "date": "2025-12-30 14:10:06"
+    },
+    "reading_note": "dark door in the middle of the white Gable Hall front, head-on"
    }
   },
   {
@@ -4507,14 +4555,14 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.5591413,
-     51.7621991
+     -0.5591404,
+     51.7621997
     ]
    },
    "properties": {
     "name": "The Crystal Palace",
     "method": "image-relative",
-    "confidence": 0.81,
+    "confidence": 0.86,
     "confidence_colour": "green",
     "status": "door",
     "id": "way/427241440-v2",
@@ -4526,7 +4574,7 @@
     "category": "amenity=pub",
     "p_right_unit": 0.95,
     "p_right_side": 1.0,
-    "p_position_along": 0.86,
+    "p_position_along": 0.9,
     "unit_id": "U499541-208028",
     "building_id": "way/427241440",
     "inspire_ids": [
@@ -4549,7 +4597,7 @@
     "methods_considered": [
      "image-relative"
     ],
-    "photos_checked": 24,
+    "photos_checked": 27,
     "sources": [
      {
       "key": "osm",
@@ -4562,17 +4610,23 @@
       "name": "Mapillary",
       "licence": "CC BY-SA 4.0",
       "attribution": "Mapillary contributors"
+     },
+     {
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
     "image": {
-     "title": "mapillary/5416988718376203",
-     "page": "https://www.mapillary.com/app/?pKey=5416988718376203",
-     "source": "Mapillary",
+     "title": "commons/2b993a3851",
+     "page": "https://commons.wikimedia.org/wiki/File:The_Crystal_Palace,_Station_Road,_Berkhamsted,_February_2022.jpg",
+     "source": "Wikimedia Commons",
      "licence": "CC BY-SA 4.0",
-     "author": "tallguy",
-     "date": "2018-04"
+     "author": "No Swan So Fine",
+     "date": "2022-02-06"
     },
-    "reading_note": "green front door in the middle of the gable front, between two bay windows"
+    "reading_note": "dark door between the two front windows, slant corrected; agrees with the 2018 street photo"
    }
   },
   {
@@ -5145,7 +5199,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 0,
+    "photos_checked": 1,
     "sources": [
      {
       "key": "osm",
@@ -5207,7 +5261,7 @@
     "methods_considered": [
      "image-relative"
     ],
-    "photos_checked": 1,
+    "photos_checked": 2,
     "sources": [
      {
       "key": "osm",
@@ -7916,14 +7970,14 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -0.5633465,
-     51.7598758
+     -0.5634261,
+     51.7599016
     ]
    },
    "properties": {
     "name": "Kings Arms Hotel",
-    "method": "learned",
-    "confidence": 0.65,
+    "method": "image-relative",
+    "confidence": 0.71,
     "confidence_colour": "orange",
     "status": "door",
     "id": "way/466212140-v2",
@@ -7933,9 +7987,9 @@
     "building_type": "corner",
     "street": "High Street",
     "category": "amenity=pub",
-    "p_right_unit": 1.0,
+    "p_right_unit": 0.95,
     "p_right_side": 1.0,
-    "p_position_along": 0.65,
+    "p_position_along": 0.75,
     "unit_id": "U499230-207752",
     "building_id": "way/466212140",
     "inspire_ids": [
@@ -7945,7 +7999,7 @@
      "200004058609",
      "200004060538"
     ],
-    "frontage_length_m": 14.4,
+    "frontage_length_m": 8.0,
     "frontage_start": [
      -0.5632598875502917,
      51.759847695583815
@@ -7956,9 +8010,9 @@
     ],
     "side_warning": null,
     "methods_considered": [
-     "learned"
+     "image-relative"
     ],
-    "photos_checked": 3,
+    "photos_checked": 4,
     "sources": [
      {
       "key": "osm",
@@ -7967,13 +8021,21 @@
       "attribution": "(c) OpenStreetMap contributors"
      },
      {
-      "key": "osm_door_model",
-      "name": "Learned door-position model, trained on 16,668 mapped shop and business entrances in England from OpenStreetMap (read through OpenStreetMap US's Layercake and the Overpass API)",
-      "licence": "ODbL 1.0",
-      "attribution": "(c) OpenStreetMap contributors"
+      "key": "wikimedia",
+      "name": "Wikimedia Commons (licence per image)",
+      "licence": "per image",
+      "attribution": "per image"
      }
     ],
-    "door_from_left_m": 6.7
+    "image": {
+     "title": "commons/90f9415be7",
+     "page": "https://commons.wikimedia.org/wiki/File:The_Kings_Arms,_High_Street,_Berkhamsted,_October_2022.jpg",
+     "source": "Wikimedia Commons",
+     "licence": "CC BY-SA 4.0",
+     "author": "No Swan So Fine",
+     "date": "2022-10-30"
+    },
+    "reading_note": "no door on the street front: way in is through the carriage arch at the right end, slant corrected"
    }
   },
   {
@@ -8158,7 +8220,7 @@
     "methods_considered": [
      "image-relative"
     ],
-    "photos_checked": 4,
+    "photos_checked": 5,
     "sources": [
      {
       "key": "osm",
@@ -8310,7 +8372,7 @@
     "methods_considered": [
      "image-relative"
     ],
-    "photos_checked": 3,
+    "photos_checked": 4,
     "sources": [
      {
       "key": "osm",
@@ -8381,7 +8443,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 3,
+    "photos_checked": 4,
     "sources": [
      {
       "key": "osm",
@@ -8505,7 +8567,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 2,
+    "photos_checked": 3,
     "sources": [
      {
       "key": "osm",
@@ -8631,7 +8693,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 3,
+    "photos_checked": 4,
     "sources": [
      {
       "key": "osm",
@@ -8766,7 +8828,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 0,
+    "photos_checked": 1,
     "sources": [
      {
       "key": "osm",
@@ -9243,7 +9305,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 1,
+    "photos_checked": 2,
     "sources": [
      {
       "key": "osm",
@@ -9308,7 +9370,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 2,
+    "photos_checked": 3,
     "sources": [
      {
       "key": "osm",
@@ -10489,7 +10551,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 2,
+    "photos_checked": 3,
     "sources": [
      {
       "key": "osm",
@@ -10554,7 +10616,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 4,
+    "photos_checked": 5,
     "sources": [
      {
       "key": "osm",
@@ -10813,7 +10875,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 3,
+    "photos_checked": 4,
     "sources": [
      {
       "key": "osm",
@@ -10883,7 +10945,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 4,
+    "photos_checked": 5,
     "sources": [
      {
       "key": "osm",
@@ -10950,7 +11012,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 4,
+    "photos_checked": 5,
     "sources": [
      {
       "key": "osm",
@@ -13105,7 +13167,7 @@
     "methods_considered": [
      "learned"
     ],
-    "photos_checked": 0,
+    "photos_checked": 1,
     "sources": [
      {
       "key": "osm",
