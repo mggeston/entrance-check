@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-15";
+const BUILD = "device-16";
 // Two areas. The map always shows the doors of both. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -839,6 +839,7 @@ function shopsAround(me, h, skip) {
 }
 const sentence = s => s[0].toUpperCase() + s.slice(1);
 const about = d => d < 30 ? "" : `, about ${Math.round(d / 10) * 10} metres`;
+const quarter = rb => { const a = Math.abs(rb); return a < 45 ? "in front of you" : a > 135 ? "behind you" : rb < 0 ? "on your left" : "on your right"; };
 function whereWords2() {
   const facing = S.heading != null && compassLive() ? `You are facing ${cardOf(S.heading)}.` : "I don't know which way you're facing yet.";
   const me = GD && whereAmI(); if (!me || me.sd > 40) return facing + " Still finding your position.";
@@ -855,7 +856,7 @@ function whereWords2() {
     if (r.d < Math.max(3, me.sd)) { if (i === 0) { out.push(`You are on ${r.name}.`); } return; }
     if (!known) { if (i === 0) out.push(`You are near ${r.name}.`); return; }
     const rb = norm180(bearing(me.x, me.y, r.x, r.y) - S.heading), a = Math.abs(rb);
-    const side = a < 45 ? "in front of you" : a > 135 ? "behind you" : rb < 0 ? "on your left" : "on your right";
+    const side = quarter(rb);
     if (used[side] || (i > 0 && (a < 45 || a > 135))) return;      // one road per side; ahead or behind only if it's the nearest
     used[side] = true; out.push(`${r.name} is ${side}.`);
   });
@@ -865,8 +866,10 @@ function whereWords2() {
   }
   out.unshift(first);
   if (out.length === 1 && !mark && !shops.ahead) out.push("No named road beside you.");
-  const js = GD.junctions.map(j => ({ names: j.names.filter(n => !/^unnamed /.test(n)), d: Math.hypot(j.x - me.x, j.y - me.y) })).filter(j => j.names.length > 1).sort((a, b) => a.d - b.d);
-  if (js.length && js[0].d <= 300) out.push(`Nearest corner is ${joinNames(js[0].names)}, ${Math.round(js[0].d)} metres.`);
+  const js = GD.junctions.map(j => ({ names: j.names.filter(n => !/^unnamed /.test(n)), x: j.x, y: j.y, d: Math.hypot(j.x - me.x, j.y - me.y) })).filter(j => j.names.length > 1).sort((a, b) => a.d - b.d);
+  if (js.length && js[0].d <= 300) { const j = js[0];
+    if (j.d < Math.max(3, me.sd)) out.push(`You are at the corner of ${joinNames(j.names)}.`);     // too close to say which way it is
+    else out.push(`Nearest corner is ${joinNames(j.names)}, ${Math.round(j.d)} metres` + (known ? `, ${quarter(norm180(bearing(me.x, me.y, j.x, j.y) - S.heading))}.` : ".")); }
   return out.join(" ");
 }
 function mainDouble() {   // which way am I facing?
