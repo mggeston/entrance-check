@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-13";
+const BUILD = "device-14";
 // Two areas. The map always shows the doors of both. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -33,7 +33,7 @@ function loadGuide(ak) {
   if (guideLoading && guideLoading.ak === ak) return guideLoading.p;
   const p = fetch(AREAS[ak].guide, { cache: "no-cache" }).then(r => r.json()).then(d => {
   if (GD && GUIDE_AREA !== ak) { PF.P = null; logEv("area_switch", ak); }   // positions are in the new area's own metres
-  GD = d; O = d.origin; grid = new Map(); GUIDE_AREA = ak; AREA = ak; localStorage.setItem("waychain-area", ak);
+  GD = d; O = d.origin; grid = new Map(); segGrid = null; GUIDE_AREA = ak; AREA = ak; localStorage.setItem("waychain-area", ak);
   d.buildings.forEach((ring, i) => {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     ring.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
@@ -787,7 +787,44 @@ function mainClick() {
   if (!makeList()) { noPosition(); return; }
   DEV.state = "list"; say("Doors nearby: " + DEV.list.slice(0, 5).map(itemWords).join(". ") + ".");
 }
+// MAIN twice when not guiding: which way you face, the named roads beside you, and the nearest corner.
+const properName = s => s.name !== s.kind && s.name !== "footway";
+function clearView(x0, y0, x1, y1) {   // no building between you and the road (if you seem to be inside one, start from its edge)
+  const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0)); let out = false;
+  for (let i = 0; i < n; i++) { const b = inBuilding(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n); if (!b) out = true; else if (out) return false; }
+  return true;
+}
+function roadsAround(me, maxD = 40) {   // nearest point of each named road in clear view, nearest first
+  const best = {};
+  GD.streets.forEach(s => { if (!properName(s)) return;
+    for (let i = 1; i < s.pts.length; i++) {
+      const [x0, y0] = s.pts[i - 1], [x1, y1] = s.pts[i], vx = x1 - x0, vy = y1 - y0;
+      const t = Math.max(0, Math.min(1, ((me.x - x0) * vx + (me.y - y0) * vy) / (vx * vx + vy * vy || 1))), x = x0 + t * vx, y = y0 + t * vy, d = Math.hypot(x - me.x, y - me.y);
+      if (d <= maxD && (!best[s.name] || d < best[s.name].d) && clearView(me.x, me.y, x, y)) best[s.name] = { name: s.name, d, x, y };
+    } });
+  return Object.values(best).sort((a, b) => a.d - b.d);
+}
+const joinNames = L => L.length < 2 ? L.join("") : L.slice(0, -1).join(", ") + " and " + L[L.length - 1];
+function whereWords2() {
+  const facing = S.heading != null && compassLive() ? `You are facing ${cardOf(S.heading)}.` : "I don't know which way you're facing yet.";
+  const me = GD && whereAmI(); if (!me || me.sd > 40) return facing + " Still finding your position.";
+  const out = [facing], known = S.heading != null && compassLive(), used = {};
+  roadsAround(me).forEach((r, i) => {
+    // too close to its centre line to be sure which side of it you are on: say you're on it rather than guess
+    if (r.d < Math.max(3, me.sd)) { if (i === 0) { out.push(`You are on ${r.name}.`); } return; }
+    if (!known) { if (i === 0) out.push(`You are near ${r.name}.`); return; }
+    const rb = norm180(bearing(me.x, me.y, r.x, r.y) - S.heading), a = Math.abs(rb);
+    const side = a < 45 ? "in front of you" : a > 135 ? "behind you" : rb < 0 ? "on your left" : "on your right";
+    if (used[side] || (i > 0 && (a < 45 || a > 135))) return;      // one road per side; ahead or behind only if it's the nearest
+    used[side] = true; out.push(`${r.name} is ${side}.`);
+  });
+  if (out.length === 1) out.push("No named road beside you.");
+  const js = GD.junctions.map(j => ({ names: j.names.filter(n => !/^unnamed /.test(n)), d: Math.hypot(j.x - me.x, j.y - me.y) })).filter(j => j.names.length > 1).sort((a, b) => a.d - b.d);
+  if (js.length && js[0].d <= 300) out.push(`Nearest corner is ${joinNames(js[0].names)}, ${Math.round(js[0].d)} metres.`);
+  return out.join(" ");
+}
 function mainDouble() {   // which way am I facing?
+  if (!G.active) { say(whereWords2()); return; }
   if (S.heading == null || !compassLive()) { say("I don't know which way you're facing yet."); return; }
   if (DEV.state === "guiding" && G.active && PF.ready()) {
     const d = G.door, e = PF.est(), rb = norm180(bearing(e.x, e.y, d.x, d.y) - S.heading);
