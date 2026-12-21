@@ -36,7 +36,8 @@
   #settings button { display:block; width:100%; min-height:52px; margin-top:8px; font-size:17px; border-radius:12px; border:1px solid #d9dde3; background:#f4f6f8; }
   #settings .go { background:#1a7f37; color:#fff; border:none; } #settings .bad { color:#c4302b; }
   #settings .help { font-size:14px; color:#4b5560; } #settings .help b { color:#1b1f24; }
-  .toast { position:absolute; z-index:1200; left:50%; transform:translateX(-50%); bottom:calc(24px + env(safe-area-inset-bottom)); background:#1b1f24; color:#fff; padding:8px 14px; border-radius:10px; font-size:14px; display:none; max-width:90%; }
+  .toast { position:absolute; z-index:1200; left:50%; transform:translateX(-50%); bottom:calc(24px + env(safe-area-inset-bottom)); background:#1b1f24; color:#fff; padding:8px 14px; border-radius:10px; font-size:14px; display:none; max-width:90%; width:max-content; box-sizing:border-box; }
+  .toast[aria-hidden] { bottom:calc(124px + env(safe-area-inset-bottom)); font-size:16px; line-height:1.4; max-width:min(90%, 480px); }   /* the longer location message: above the buttons */
 
   /* ---- the Waychain device ---- */
   #devScreen { position:absolute; inset:0; z-index:1500; display:none; align-items:center; justify-content:center; background:radial-gradient(circle at 50% 40%, #f7f8f9, #eef0f2 55%, #e2e5e8);
@@ -112,8 +113,7 @@
   <button id="btnDevice">Waychain</button>
   <h1 id="srIntro" class="sr" tabindex="-1">Doors near you, within 800 metres, nearest first. Swipe right to go through them. Each one says its distance and direction. Double-tap a door, then double-tap again to start guiding. To choose a door with the Waychain buttons instead, swipe left.</h1>
   <div id="srList"></div>
-  <div id="map" aria-hidden="true"></div>
-  <button id="btnLocate" title="Go to my location" aria-hidden="true" tabindex="-1"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></button>
+  <button id="btnLocate" aria-label="Go to my location"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></button>
   <button id="btnSettings" aria-label="Settings and export">⚙︎</button>
   <div id="card" role="dialog" aria-modal="true" aria-labelledby="cName">
     <button id="cClose" aria-label="Close">×</button>
@@ -133,6 +133,7 @@
       <button id="sClose">Close</button>
     </div>
   </div>
+  <div id="map" aria-hidden="true"></div>
 </div>
 <div id="instr" role="dialog" aria-modal="true" aria-labelledby="instrTitle">
   <div class="page">
@@ -248,6 +249,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=21"></script>
+<script src="waychain.js?v=22"></script>
 </body>
 </html>

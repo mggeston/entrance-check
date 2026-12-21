@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-21";
+const BUILD = "device-22";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -23,7 +23,8 @@ delete prefs.auto_stride; delete prefs.auto_n; delete prefs.detector_ratio; pref
 const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify(prefs));
 savePrefs();
 let features = [], nextTick = 0, lastTickT = 0, speechEndT = 0, loop = null;
-function toast(msg) { const t = $("toast"); if (!t) return; t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 2500); }
+// quiet = for looking at only (VoiceOver is told the same thing another way)
+function toast(msg, ms = 2500, quiet = false) { const t = $("toast"); if (!t) return; if (quiet) t.setAttribute("aria-hidden", "true"); else t.removeAttribute("aria-hidden"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms); }
 const S = { started: false, gps: null, heading: null, headAcc: null, steps: 0, lastStepT: 0, motionOK: false, wake: null,
             perm: { orient: "not asked", motion: "not asked" } };
 
@@ -568,9 +569,42 @@ setTimeout(() => { const h = $("srIntro"); if (h) h.focus({ preventScroll: true 
 document.addEventListener("click", function firstTap() { document.removeEventListener("click", firstTap, true); startSensors(); }, true);
 async function keepAwake() { try { if ("wakeLock" in navigator && !(S.wake && !S.wake.released)) S.wake = await navigator.wakeLock.request("screen"); } catch (e) {} }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (G.active) keepAwake(); } else if (G.active) logEv("page_hidden", ""); });
-if ("geolocation" in navigator) navigator.geolocation.watchPosition(onGps, e => { logEv("gps_error", e.code); if (e.code === 1) toast("Location is off for this site: Settings › Privacy › Location Services › Safari Websites"); },
-  { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
-idbReady.then(() => { if (!SES) newSession(); });
+// ---- location: ask for it, say plainly why it is missing, and ask again when that can help (device-22)
+// state: waiting (asked, nothing back yet) | ok | blocked (refused or switched off) | slow (allowed, but no position found yet)
+const LOC = { state: "waiting", asked: 0, id: null, gen: 0, tries: 0 }, EARLY = [];
+function locLog(type, detail) { if (cur()) logEv(type, detail); else EARLY.push([Date.now(), type, detail]); }   // a refusal can come before the session file exists
+function locState(s) {
+  if (LOC.state === s) return; LOC.state = s; locLog("location", s);
+  if (s === "ok") { LOC.tries = 0; const t = $("toast"); if (LOC.told && t) t.style.display = "none"; LOC.told = false; return; }
+  if (!myLL()) { if (!$("devScreen").classList.contains("on")) { refreshPins(true); locTell(); } else if (s === "blocked") say(locWords()); }
+}
+function askLocation(why) {
+  if (!("geolocation" in navigator)) { setTimeout(() => locState("blocked"), 0); return; }
+  if (LOC.id != null) { try { navigator.geolocation.clearWatch(LOC.id); } catch (e) {} }
+  const gen = ++LOC.gen; LOC.asked = Date.now(); locLog("location_asked", why);
+  LOC.id = navigator.geolocation.watchPosition(p => { if (gen !== LOC.gen) return; locState("ok"); onGps(p); },
+    e => { if (gen !== LOC.gen) return; locLog("gps_error", e.code); if (e.code === 1) locState("blocked"); else if (!myLL()) locState("slow"); },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+}
+const locLate = () => LOC.state === "waiting" && Date.now() - LOC.asked > 10000;      // 10 seconds with no answer: the question may still be on the screen
+function askAgain(why) { if (!myLL() && (LOC.state === "blocked" || LOC.state === "slow" || locLate())) askLocation(why); }
+function locWords() {
+  if (LOC.state === "blocked") return "Location is off, so I can't find the doors near you. " + (/iPhone|iPad/.test(navigator.userAgent)
+    ? "On your iPhone, open Settings, then Privacy and Security, then Location Services. Turn it on, then choose Safari Websites, and While Using the App. Then come back to this page. If Safari asks, choose Allow."
+    : "Allow location for this website in your browser's settings, then come back to this page.");
+  if (LOC.state === "slow") return "Your phone can't find where you are yet. It works best outdoors, away from tall buildings.";
+  if (locLate()) return "Still waiting for your location. If your phone has asked to use your location, choose Allow.";
+  return "Finding your position.";
+}
+const locShort = () => LOC.state === "blocked" ? "Location is off." : "Finding your position.";
+// on the map: shown for looking at, and read out by VoiceOver (silent for everyone else)
+function tellVO(text) { const L = $("gLive"); L.textContent = ""; setTimeout(() => { L.textContent = text; }, 60); }
+function locTell() { LOC.told = true; toast(locWords(), 9000, true); tellVO(locWords()); }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") askAgain("came back to the page"); });
+let lateTold = false;      // the question is still unanswered after 10 seconds: say so once
+setInterval(() => { if (!lateTold && locLate() && !myLL() && document.visibilityState === "visible" && !$("devScreen").classList.contains("on") && !$("instr").classList.contains("open")) { lateTold = true; locLog("location", "unanswered"); refreshPins(true); locTell(); } }, 1000);
+setTimeout(() => askLocation("page opened"), 0);          // after the rest of the page's code is ready
+idbReady.then(() => { if (!SES) newSession(); if (SES) SES.free.ev.push(...EARLY.splice(0)); });
 
 // ================================================================ doors
 function doorsList() {
@@ -703,7 +737,7 @@ function startGuide(d) {
     stride_m: +strideNow().toFixed(3), stride_source: strideSource(), origin: O };
   logEv("guide_start", d.name); keepAwake();
   nextTick = 0; lastTickT = Date.now();
-  say(`Guiding to ${d.name}.` + (PF.ready() ? "" : " Finding your position."), true);
+  say(`Guiding to ${d.name}.` + (PF.ready() ? "" : LOC.state === "waiting" && !locLate() ? " Finding your position." : " " + locWords()), true);
   clearInterval(loop); loop = setInterval(tickLoop, 100);
 }
 function intro() {
@@ -711,7 +745,7 @@ function intro() {
   say(`${Math.round(Math.hypot(d.x - e.x, d.y - e.y))} metres, ${whereWords(e, d)}.`, false);
 }
 function spokenUpdate() {
-  if (!PF.ready()) { say(`${G.door.name}. Still finding your position.`); return; }
+  if (!PF.ready()) { say(`${G.door.name}. ` + (LOC.state === "waiting" && !locLate() ? "Still finding your position." : locWords())); return; }
   const d = G.door, e = PF.est(), R = route(d, e);
   say(`${d.name}, ${Math.round(R.dist)} metres` + (S.heading == null ? "" : ", " + steerWords(norm180(R.brg - S.heading))) + ".");
   rec("hint", [Date.now(), +R.dist.toFixed(1), S.heading == null ? null : Math.round(S.heading)]);
@@ -821,7 +855,7 @@ function doubleSnd() { beep(1047, 0.05, 0.3, 0, "sine", "double_confirm"); beep(
 function tripleSnd() { [0, 0.09, 0.18].forEach(t => beep(1047, 0.05, 0.3, t, "sine", "triple_confirm")); }
 const itemWords = d => { const m = distTo(d); return d.name + (m == null ? "" : `, ${Math.round(m)} metres`); };
 function makeList() { DEV.list = nearest(10); DEV.idx = 0; return DEV.list.length; }
-function noPosition() { say(GD ? "Finding your position. Try again in a moment." : "Still loading the map. Try again in a moment."); }
+function noPosition() { askAgain("button"); if (LOC.state !== "ok" && (LOC.state !== "waiting" || locLate())) { say(locWords()); return; } say(GD ? "Finding your position. Try again in a moment." : "Still loading the map. Try again in a moment."); }
 function mainClick() {
   if (DEV.state === "pick") { const d = DEV.list[DEV.idx]; DEV.state = "idle"; atDoorConfirmed(d); say(`Saved: at ${d.name}.`); return; }
   if (DEV.state === "guiding") { spokenUpdate(); return; }
@@ -884,7 +918,7 @@ const about = d => d < 30 ? "" : `, about ${Math.round(d / 10) * 10} metres`;
 const quarter = rb => { const a = Math.abs(rb); return a < 45 ? "in front of you" : a > 135 ? "behind you" : rb < 0 ? "on your left" : "on your right"; };
 function whereWords2() {
   const facing = S.heading != null && compassLive() ? `You are facing ${cardOf(S.heading)}.` : "I don't know which way you're facing yet.";
-  const me = GD && whereAmI(); if (!me || me.sd > 40) return facing + " Still finding your position.";
+  const me = GD && whereAmI(); if (!me || me.sd > 40) return facing + (LOC.state === "blocked" ? " " + locWords() : " Still finding your position.");
   const out = [], known = S.heading != null && compassLive(), used = {};
   const mark = landmarkNear(me, known ? S.heading : null), roads = roadsAround(me), shops = roads.length ? {} : shopsAround(me, known ? S.heading : null, mark && mark.name);
   // which way you face, towards something you'd know if there is one
@@ -985,6 +1019,7 @@ const map = new maplibregl.Map({ container: "map", style: "https://tiles.openfre
 map.touchZoomRotate.enableRotation(); map.dragRotate.enable(); map.keyboard.enable();
 map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: false }), "top-left");   // compass: tap to turn north up again
 map.getCanvas().setAttribute("aria-hidden", "true");
+document.querySelectorAll("#map .maplibregl-ctrl-top-left button").forEach(b => { b.setAttribute("aria-hidden", "true"); b.tabIndex = -1; });   // turning the map is for looking at
 const pins = {}; let sel = null, meDot = null, centred = false, styleReady = false;
 map.on("load", () => { styleReady = true;
   map.addSource("acc", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
@@ -1046,20 +1081,36 @@ function refreshPins(force) {
   const me = myLL();
   let list = [];
   if (me) list = features.map(f => ({ f, dist: llDist(me, f.geometry.coordinates[1], f.geometry.coordinates[0]) })).filter(x => x.dist <= SR_MAX).sort((a, b) => a.dist - b.dist);
-  const order = !me ? "none" : list.map(x => x.f.properties.id).join(",");
+  const order = !me ? "none " + locWords() : list.map(x => x.f.properties.id).join(",");
   const inList = box.contains(document.activeElement);
   const moved = !me || !lastOrderAt || llDist(lastOrderAt, me.lat, me.lon) >= SR_MOVE;
-  if (force || (order !== lastOrder && !inList && moved)) {
+  const hadNone = String(lastOrder).startsWith("none"), onTry = document.activeElement && document.activeElement.id === "locTry";
+  if (force || (order !== lastOrder && (!inList || hadNone) && moved)) {
     lastOrder = order; lastOrderAt = me; const have = {};
+    if (!me) { locBox(box); if (sel) $("cMeta").textContent = locShort(); return; }
     [...box.children].forEach(n => { if (n.dataset.id && list.some(x => x.f.properties.id === n.dataset.id)) have[n.dataset.id] = n; else n.remove(); });
-    if (!me) { const t = document.createElement("p"); t.textContent = "Finding your position. The doors near you will be listed here, nearest first."; box.appendChild(t); }
-    else if (!list.length) { const t = document.createElement("p"); t.textContent = "No doors within 800 metres of you."; box.appendChild(t); }
+    if (!list.length) { const t = document.createElement("p"); t.textContent = "No doors within 800 metres of you."; box.appendChild(t); }
     list.forEach(({ f }, i) => { let b = have[f.properties.id];
       if (!b) { b = document.createElement("button"); b.className = "sr"; b.dataset.id = f.properties.id; b.addEventListener("click", () => openCard(f, true)); }
       if (box.children[i] !== b) box.insertBefore(b, box.children[i] || null); });
   }
+  if (me && onTry && box.querySelector("button")) setTimeout(() => { const b = box.querySelector("button"); if (b) b.focus({ preventScroll: true }); }, 50);   // the "try again" button has gone: go to the nearest door
   box.querySelectorAll("button").forEach(b => { const q = pins[b.dataset.id]; const t = q && pinLabel(q.f); if (t && b.textContent !== t) b.textContent = t; });
-  if (sel) { $("cMeta").textContent = pinMeta(sel) || "Finding your position…"; guideLabel(); }
+  if (sel) { $("cMeta").textContent = pinMeta(sel) || locShort(); guideLabel(); }
+}
+// No location yet: the reason in plain words, and a button to ask again (both stay in place, so VoiceOver isn't moved)
+function locBox(box) {
+  [...box.children].forEach(n => { if (n.id !== "locMsg" && n.id !== "locTry") n.remove(); });
+  let p = $("locMsg"), b = $("locTry"); const words = locWords(), stuck = LOC.state !== "waiting" || locLate();
+  if (!p || !p.isConnected) { p = document.createElement("p"); p.id = "locMsg"; box.insertBefore(p, box.firstChild); }
+  const full = words + (stuck ? "" : " The doors near you will be listed here, nearest first."); if (p.textContent !== full) p.textContent = full;
+  if (stuck && (!b || !b.isConnected)) { b = document.createElement("button"); b.id = "locTry"; b.className = "sr"; b.textContent = "Try location again"; b.onclick = tryLocation; box.appendChild(b); }
+}
+// first press asks again; if that is refused too, the next press reloads the page, because Safari may need that before it will ask
+function tryLocation() {
+  if (LOC.tries++ && LOC.state === "blocked") { persist(); location.reload(); return; }
+  const was = LOC.state; askLocation("try again"); tellVO("Trying again.");
+  setTimeout(() => { if (!myLL() && LOC.state === was && was !== "waiting") locTell(); }, 2500);
 }
 function ring(lat, lon, r) { const pts = []; for (let k = 0; k <= 48; k++) { const a = k / 48 * 2 * Math.PI; pts.push([lon + r * Math.sin(a) / (111320 * Math.cos(lat * Math.PI / 180)), lat + r * Math.cos(a) / 110540]); } return pts; }
 function drawMe() {
@@ -1075,14 +1126,14 @@ function drawMe() {
 map.on("dragstart", () => { centred = true; }); map.on("zoomstart", e => { if (e.originalEvent) centred = true; });
 setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); refreshPins(false); ourBuildings(); } }, 2000);
 // "My location": bring the map back to you. If you aren't found yet, it goes there as soon as you are.
-$("btnLocate").onclick = () => { const me = myLL(); if (!me) { centred = false; toast("Finding your position…"); return; }
-  centred = true; drawMe(); map.flyTo({ center: [me.lon, me.lat], zoom: Math.max(map.getZoom(), 17), duration: 800 }); };
+$("btnLocate").onclick = () => { const me = myLL(); if (!me) { centred = false; askAgain("my location"); locTell(); return; }
+  tellVO("The map now shows where you are."); centred = true; drawMe(); map.flyTo({ center: [me.lon, me.lat], zoom: Math.max(map.getZoom(), 17), duration: 800 }); };
 // "Waychain": the device without guiding. NEXT, BACK and MAIN choose from the doors near you.
-$("btnDevice").onclick = () => { startSensors(); const k = areaHere(); if (k) loadGuide(k).catch(() => toast("Could not load the map data. Check your connection and try again.")); DEV.state = "idle"; showDevice(false); };
+$("btnDevice").onclick = () => { startSensors(); askAgain("waychain"); const k = areaHere(); if (k) loadGuide(k).catch(() => toast("Could not load the map data. Check your connection and try again.")); DEV.state = "idle"; showDevice(false); };
 let selViaSR = false;
 function guideLabel() { if (sel) $("cGuide").setAttribute("aria-label", `Guide to ${sel.properties.name}` + (pinMeta(sel) ? `, ${pinMeta(sel)}` : "") + ". Double-tap to start."); }
 function openCard(f, viaSR) {
-  sel = f; selViaSR = !!viaSR; $("cName").textContent = f.properties.name; $("cMeta").textContent = pinMeta(f) || "Finding your position…"; guideLabel();
+  sel = f; selViaSR = !!viaSR; $("cName").textContent = f.properties.name; $("cMeta").textContent = pinMeta(f) || locShort(); guideLabel();
   Object.values(pins).forEach(q => q.el.classList.toggle("sel", q.f === f));
   $("card").classList.add("open");
   // VoiceOver lands on the Guide button and reads the door's name and distance: the next double-tap starts guiding
