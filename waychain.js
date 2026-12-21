@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-20";
+const BUILD = "device-21";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -30,12 +30,15 @@ const S = { started: false, gps: null, heading: null, headAcc: null, steps: 0, l
 // ---------------------------------------------------------------- geometry
 let GD = null, O = null, grid = new Map(), CELL = 25;
 let GUIDE_AREA = null, guideLoading = null;
+// download a data file; one more try after 2 seconds if it fails
+function getJson(url) { const get = () => fetch(url, { cache: "no-cache" }).then(r => { if (!r.ok) throw new Error(url + " " + r.status); return r.json(); }); return get().catch(() => new Promise(ok => setTimeout(ok, 2000)).then(get)); }
 function loadGuide(ak) {
-  if (GUIDE_AREA === ak && GD) return Promise.resolve();
+  if (GUIDE_AREA === ak && GD) { guideLoading = null; return Promise.resolve(); }   // (drops a slower download of another town)
   if (guideLoading && guideLoading.ak === ak) return guideLoading.p;
-  const p = fetch(AREAS[ak].guide, { cache: "no-cache" }).then(r => r.json()).then(d => {
+  const p = getJson(AREAS[ak].guide).then(d => {
+  if (!guideLoading || guideLoading.p !== p) return;   // another town was chosen while this one was downloading
   if (GD && GUIDE_AREA !== ak) { PF.P = null; logEv("area_switch", ak); }   // positions are in the new area's own metres
-  GD = d; O = d.origin; grid = new Map(); segGrid = null; GUIDE_AREA = ak; AREA = ak; localStorage.setItem("waychain-area", ak);
+  GD = d; O = d.origin; grid = new Map(); segGrid = null; CORNERS = null; GUIDE_AREA = ak; AREA = ak; localStorage.setItem("waychain-area", ak);
   d.buildings.forEach((ring, i) => {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     ring.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
@@ -43,10 +46,11 @@ function loadGuide(ak) {
       const k = gx + "," + gy; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i);
     }
   });
+  if (!PF.ready() && S.gps && Date.now() - S.gps.t < 120000) PF.gps(S.gps);   // standing still, the phone may not send a new location for a while
   }).finally(() => { if (guideLoading && guideLoading.p === p) guideLoading = null; });
   guideLoading = { ak, p }; return p;
 }
-loadGuide(AREA);
+loadGuide(AREA).catch(() => toast("Could not load the map data. Check your connection."));
 const ll2xy = (lat, lon) => [(lon - O.lon) * O.kx, (lat - O.lat) * O.ky];
 const xy2ll = (x, y) => [O.lat + y / O.ky, O.lon + x / O.kx];
 function inPoly(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) c = !c; } return c; }
@@ -56,7 +60,18 @@ const norm180 = a => ((a + 540) % 360) - 180;
 const bearing = (x0, y0, x1, y1) => (deg(Math.atan2(x1 - x0, y1 - y0)) + 360) % 360;
 function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 
-let AC = null;
+let AC = null, acClock = 0, acMoved = 0;
+function newAudio() {
+  const old = AC, a = AC = new (window.AudioContext || window.webkitAudioContext)(); acClock = 0; acMoved = Date.now();
+  a.onstatechange = () => { acMoved = Date.now(); rec("snd", [Date.now(), "audio_state", 0, a.state]); };
+  try { if (old && old.state !== "closed") old.close(); } catch (e) {}
+}
+// true if the sound engine says it is running but its clock has not moved for 2.5 seconds
+function audioFrozen() {
+  if (!AC || AC.state !== "running") return false;
+  if (AC.currentTime !== acClock) { acClock = AC.currentTime; acMoved = Date.now(); return false; }
+  return Date.now() - acMoved > 2500;
+}
 // A short silent sound file, played on a loop. On iPhone, a playing <audio> element switches the page into
 // "playback" mode (like a music app), so beeps and speech are heard even with the silent switch on.
 let silentEl = null;
@@ -71,7 +86,7 @@ function unlockAudio() {
   try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}   // iOS 17+: ignore the silent switch
   try { if (!silentEl) { silentEl = document.createElement("audio"); silentEl.src = silentWavUrl(); silentEl.loop = true; silentEl.setAttribute("playsinline", ""); silentEl.setAttribute("x-webkit-airplay", "deny"); }
         const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {}
-  try { if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); AC.onstatechange = () => rec("snd", [Date.now(), "audio_state", 0, AC.state]); } AC.resume(); } catch (e) {}
+  try { if (!AC || AC.state === "closed" || audioFrozen()) newAudio(); AC.resume(); } catch (e) {}
   try { if ("speechSynthesis" in window && !S.speechUnlocked) { S.speechUnlocked = true; const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}  // unlock speech inside the tap
 }
 let headX = null, headY = null;
@@ -354,8 +369,8 @@ function pickVoice() { const v = speechSynthesis.getVoices(); voice = v.find(x =
 if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 function fixUnits(t) { return t.replace(/\b1 metres\b/g, "1 metre"); }
 let SPEAKING = false, speakUntil = 0; const UTTS = [];   // keep utterances referenced (iOS drops onend otherwise)
-function speechDone() { if (speechSynthesis.speaking || speechSynthesis.pending) return; if (SPEAKING) rec("speech", [Date.now(), "all_done"]); SPEAKING = false; speechEndT = Date.now(); setTimeout(() => { wakeAudio(); nextTick = 0; }, 250); }
-setInterval(() => { if (SPEAKING && Date.now() > speakUntil && !speechSynthesis.speaking) speechDone(); }, 500);   // safety net if iOS never reports the end
+function speechDone() { if (UTTS.length) return; if (SPEAKING) rec("speech", [Date.now(), "all_done"]); SPEAKING = false; speechEndT = Date.now(); setTimeout(() => { wakeAudio(); nextTick = 0; }, 250); }
+setInterval(() => { if (SPEAKING && Date.now() > speakUntil + (speechSynthesis.speaking ? 3000 : 0)) { rec("speech", [Date.now(), "end_never_reported"]); UTTS.length = 0; speechDone(); } }, 500);   // safety net if iOS never reports the end
 let SAY_GEN = 0, SAY_AT = 0;   // sentences keep their order; an interrupting sentence drops ones still waiting
 function say(text, interrupt = true, onDone) {
   text = fixUnits(text);
@@ -365,7 +380,7 @@ function say(text, interrupt = true, onDone) {
   }
   if (!("speechSynthesis" in window)) return;
   const busy = speechSynthesis.speaking || speechSynthesis.pending;
-  if (interrupt) { SAY_GEN++; SAY_AT = 0; if (busy) speechSynthesis.cancel(); }
+  if (interrupt) { SAY_GEN++; SAY_AT = 0; speakUntil = 0; if (busy) speechSynthesis.cancel(); }
   const gen = SAY_GEN;
   // No named voice: iPhone's default English voice is always installed (a chosen voice may not be downloaded and stay silent).
   const u = new SpeechSynthesisUtterance(text); u.lang = "en-GB"; u.rate = 1.05;
@@ -705,7 +720,7 @@ function tickLoop() {
   if (!G.active) return;
   const now = Date.now(), d = G.door;
   if (!PF.ready()) {                       // no position yet: slow, steady ticks so it's never silent
-    if (!SPEAKING && now + 100 >= nextTick) { if (nextTick < now - 50) nextTick = now; beep(130, 0.05, 0.4, Math.max(0, (nextTick - now) / 1000), "square", "tick finding_position"); lastTickT = now; nextTick += 1000; }
+    if (!SPEAKING && now + 100 >= nextTick) { if (nextTick < now - 50) nextTick = now; beep(440, 0.05, 0.4, Math.max(0, (nextTick - now) / 1000), "square", "tick finding_position"); lastTickT = now; nextTick += 1000; }
     return;
   }
   if (!G.introDone) { G.introDone = true; intro(); }
@@ -754,6 +769,7 @@ setInterval(() => {
     try { if (!AC) unlockAudio(); else if (AC.state !== "running") AC.resume(); } catch (e) {}
     try { if (silentEl && silentEl.paused) { const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); } } catch (e) {}
     nextTick = 0; lastTickT = now;
+  } else if (audioFrozen()) { logEv("watchdog_audio_rebuilt", "clock stopped"); newAudio();
   } else if (AC && AC.state !== "running" && now - speechEndT > 500) { try { AC.resume(); } catch (e) {} }
 }, 1000);
 
@@ -960,7 +976,7 @@ setInterval(() => { const l = $("dLed"); if (!l) return; l.className = "led " + 
 
 // ================================================================ screens
 function showDevice(intro) { $("dIntro").hidden = !intro; $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("devScreen").classList.add("on"); $("devScreen").removeAttribute("aria-hidden"); closeCard(); setTimeout(() => $(intro ? "dIntro" : "dMain").focus(), 50); }
-function showMap() { $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); setTimeout(() => $("srIntro").focus({ preventScroll: true }), 50); }
+function showMap() { if (pendingStart) { clearTimeout(pendingStart.h); pendingStart = null; } $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); setTimeout(() => $("srIntro").focus({ preventScroll: true }), 50); }
 bindButton($("dMain"), "MAIN"); bindButton($("dNext"), "NEXT"); bindButton($("dBack"), "BACK");
 
 // ---- map: vector map (sharp at every zoom, rotates with two fingers). OpenStreetMap data via OpenFreeMap.
@@ -1062,7 +1078,7 @@ setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); re
 $("btnLocate").onclick = () => { const me = myLL(); if (!me) { centred = false; toast("Finding your position…"); return; }
   centred = true; drawMe(); map.flyTo({ center: [me.lon, me.lat], zoom: Math.max(map.getZoom(), 17), duration: 800 }); };
 // "Waychain": the device without guiding. NEXT, BACK and MAIN choose from the doors near you.
-$("btnDevice").onclick = () => { startSensors(); const k = areaHere(); if (k) loadGuide(k); DEV.state = "idle"; showDevice(false); };
+$("btnDevice").onclick = () => { startSensors(); const k = areaHere(); if (k) loadGuide(k).catch(() => toast("Could not load the map data. Check your connection and try again.")); DEV.state = "idle"; showDevice(false); };
 let selViaSR = false;
 function guideLabel() { if (sel) $("cGuide").setAttribute("aria-label", `Guide to ${sel.properties.name}` + (pinMeta(sel) ? `, ${pinMeta(sel)}` : "") + ". Double-tap to start."); }
 function openCard(f, viaSR) {
@@ -1094,7 +1110,7 @@ $("cGuide").onclick = () => {
     showDevice(true); DEV.state = "guiding";
     if (!vo) { startGuide(d); return; }
     pendingStart = { go: () => startGuide(d) }; pendingStart.h = setTimeout(beginNow, introSecs() * 1000);
-  });
+  }).catch(() => toast("Could not load the map data. Check your connection and try again."));
 };
 
 // ---- settings and export
@@ -1135,11 +1151,11 @@ function areaDist(k, lat, lon) { return Math.hypot((lat - AREAS[k].lat) * 110540
 function areaHere() { if (!S.gps) return null; const d = k => areaDist(k, S.gps.lat, S.gps.lon), k = Object.keys(AREAS).sort((a, b) => d(a) - d(b))[0]; return d(k) < 15000 ? k : null; }
 let areaChecked = false;
 setInterval(() => { if (areaChecked || !S.gps || G.active || pendingStart) return; areaChecked = true;
-  const k = areaHere(); if (k) loadGuide(k); }, 1000);
+  const k = areaHere(); if (k) loadGuide(k).catch(() => { areaChecked = false; }); }, 5000);
 
 // ---- load data: the doors of every area
 const DOOR_AREA = {};
-Promise.all(Object.keys(AREAS).map(k => fetch(AREAS[k].doors, { cache: "no-cache" }).then(r => r.json()).then(fc =>
+Promise.all(Object.keys(AREAS).map(k => getJson(AREAS[k].doors).then(fc =>
   fc.features.filter(f => (f.properties.version || "v2") === "v2").map(f => { DOOR_AREA[f.properties.id] = k; return f; })).catch(() => [])))
   .then(lists => { features = [].concat(...lists); if (!features.length) toast("Could not load the door estimates"); drawPins(); });
 
