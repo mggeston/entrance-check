@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-14";
+const BUILD = "device-15";
 // Two areas. The map always shows the doors of both. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -805,11 +805,52 @@ function roadsAround(me, maxD = 40) {   // nearest point of each named road in c
   return Object.values(best).sort((a, b) => a.d - b.d);
 }
 const joinNames = L => L.length < 2 ? L.join("") : L.slice(0, -1).join(", ") + " and " + L[L.length - 1];
+// A well-known landmark very near you and in clear view: the one you face if there is one, else the nearest.
+const LANDMARK_M = 50;
+function landmarkNear(me, h) {
+  const L = (GD.landmarks || []).map(m => {
+    const P = m.pts, n = P.length, inside = n > 2 && inPoly(me.x, me.y, P);
+    let d = Infinity, nx = 0, ny = 0;           // nearest point of its outline
+    for (let i = 0; i < n; i++) { const [x0, y0] = P[i], [x1, y1] = P[(i + 1) % n], vx = x1 - x0, vy = y1 - y0,
+      t = Math.max(0, Math.min(1, ((me.x - x0) * vx + (me.y - y0) * vy) / (vx * vx + vy * vy || 1))), x = x0 + t * vx, y = y0 + t * vy, q = Math.hypot(x - me.x, y - me.y);
+      if (q < d) { d = q; nx = x; ny = y; } }
+    const cx = P.reduce((s, p) => s + p[0], 0) / n, cy = P.reduce((s, p) => s + p[1], 0) / n;
+    const mid = d < 40 ? bearing(me.x, me.y, nx, ny) : bearing(me.x, me.y, cx, cy);
+    const span = P.map(p => norm180(bearing(me.x, me.y, p[0], p[1]) - mid));
+    const rb = h == null ? null : norm180(h - mid);      // how far your facing is from it, and whether that's within its width
+    const see = (x, y) => { const q = Math.hypot(x - me.x, y - me.y), k = Math.max(0, q - 2) / (q || 1); return clearView(me.x, me.y, me.x + (x - me.x) * k, me.y + (y - me.y) * k); };   // stop just short of its own wall
+    const clear = inside || d <= LANDMARK_M && (see(nx, ny) || P.some(p => Math.hypot(p[0] - me.x, p[1] - me.y) <= LANDMARK_M + 20 && see(p[0], p[1])));   // any corner of it in clear view will do
+    return { name: m.name, clear, d: inside ? 0 : d, rb: rb == null ? null : -rb, ahead: rb != null && rb > Math.min(...span) - 20 && rb < Math.max(...span) + 20 };
+  }).filter(m => m.d <= LANDMARK_M && m.clear).sort((a, b) => a.d - b.d);
+  return L.find(m => m.ahead) || L[0] || null;
+}
+// Shops and places around you in clear view, for where there's no named road.
+function shopsAround(me, h, skip) {
+  const near = doorsList().map(d => ({ name: d.name, x: d.x, y: d.y, d: Math.hypot(d.x - me.x, d.y - me.y) })).filter(s => s.d <= 60 && s.name !== skip).sort((a, b) => a.d - b.d);
+  const out = {}, unsure = Math.max(3, me.sd);
+  for (const s of near) {
+    if (s.d < unsure) { if (!out.at) out.at = s.name; continue; }
+    const k = (s.d - 2) / s.d; if (!clearView(me.x, me.y, me.x + (s.x - me.x) * k, me.y + (s.y - me.y) * k)) continue;   // stop just short of its own wall
+    if (h == null) { if (!out.at) out.at = s.name; break; }
+    const rb = norm180(bearing(me.x, me.y, s.x, s.y) - h), a = Math.abs(rb), side = a <= 35 ? "ahead" : a >= 55 && a <= 125 && s.d <= 30 ? (rb < 0 ? "left" : "right") : null;
+    if (side && !out[side]) out[side] = s.name;
+  }
+  return out;
+}
+const sentence = s => s[0].toUpperCase() + s.slice(1);
+const about = d => d < 30 ? "" : `, about ${Math.round(d / 10) * 10} metres`;
 function whereWords2() {
   const facing = S.heading != null && compassLive() ? `You are facing ${cardOf(S.heading)}.` : "I don't know which way you're facing yet.";
   const me = GD && whereAmI(); if (!me || me.sd > 40) return facing + " Still finding your position.";
-  const out = [facing], known = S.heading != null && compassLive(), used = {};
-  roadsAround(me).forEach((r, i) => {
+  const out = [], known = S.heading != null && compassLive(), used = {};
+  const mark = landmarkNear(me, known ? S.heading : null), roads = roadsAround(me), shops = roads.length ? {} : shopsAround(me, known ? S.heading : null, mark && mark.name);
+  // which way you face, towards something you'd know if there is one
+  let first = facing;
+  if (mark && mark.d < 3) first += ` You are at ${mark.name}.`;
+  else if (mark && mark.ahead) first = `You are facing ${cardOf(S.heading)}, towards ${mark.name}${about(mark.d)}.`;
+  else { if (shops.ahead) first = `You are facing ${cardOf(S.heading)}, towards ${shops.ahead}.`;
+    if (mark) first += known ? ` ${sentence(mark.name)} is ${sideWords(mark.rb)}${about(mark.d)}.` : ` You are near ${mark.name}${about(mark.d)}.`; }
+  roads.forEach((r, i) => {
     // too close to its centre line to be sure which side of it you are on: say you're on it rather than guess
     if (r.d < Math.max(3, me.sd)) { if (i === 0) { out.push(`You are on ${r.name}.`); } return; }
     if (!known) { if (i === 0) out.push(`You are near ${r.name}.`); return; }
@@ -818,7 +859,12 @@ function whereWords2() {
     if (used[side] || (i > 0 && (a < 45 || a > 135))) return;      // one road per side; ahead or behind only if it's the nearest
     used[side] = true; out.push(`${r.name} is ${side}.`);
   });
-  if (out.length === 1) out.push("No named road beside you.");
+  if (!roads.length) {
+    if (shops.at) out.push(`You are outside ${shops.at}.`);
+    if (shops.left) out.push(`${shops.left} is on your left.`); if (shops.right) out.push(`${shops.right} is on your right.`);
+  }
+  out.unshift(first);
+  if (out.length === 1 && !mark && !shops.ahead) out.push("No named road beside you.");
   const js = GD.junctions.map(j => ({ names: j.names.filter(n => !/^unnamed /.test(n)), d: Math.hypot(j.x - me.x, j.y - me.y) })).filter(j => j.names.length > 1).sort((a, b) => a.d - b.d);
   if (js.length && js[0].d <= 300) out.push(`Nearest corner is ${joinNames(js[0].names)}, ${Math.round(js[0].d)} metres.`);
   return out.join(" ");
