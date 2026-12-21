@@ -5,8 +5,8 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-17";
-// Two areas. The map always shows the doors of both. Guidance data (buildings, streets) is loaded for one area at a time:
+const BUILD = "device-18";
+// Three areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
 const AREAS = { stalbans: { name: "St Albans", guide: "guide_data.json", doors: "entrances.geojson", lat: 51.7525, lon: -0.3386 },
@@ -1102,6 +1102,11 @@ function speechLabel() { $("sSpeech").textContent = prefs.speech === "voiceover"
 $("btnSettings").onclick = () => { persist(); sessStat(); speechLabel(); $("settings").classList.add("open"); setTimeout(() => $("sClose").focus(), 50); };
 $("sClose").onclick = () => { $("settings").classList.remove("open"); $("btnSettings").focus(); };
 // ---- button key on the device screen (seen and read by VoiceOver; the device behind it is hidden while open)
+// Instructions page: opens over the map, focus goes to its heading, and back to the link on closing
+function openInstr() { closeCard(); $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("instr").classList.add("open"); $("instr").scrollTop = 0; setTimeout(() => $("instrTitle").focus({ preventScroll: true }), 50); }
+function closeInstr() { $("instr").classList.remove("open"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; setTimeout(() => $("btnInstr").focus({ preventScroll: true }), 50); }
+$("btnInstr").onclick = e => { e.preventDefault(); openInstr(); }; $("instrTop").onclick = $("instrEnd").onclick = closeInstr;
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("instr").classList.contains("open")) closeInstr(); });
 function openKey() { $("dKey").classList.add("open"); $("devScreen").querySelector(".dev").inert = true; $("dKeyBtn").inert = true; setTimeout(() => $("dKeyTitle").focus(), 50); }
 function closeKey() { $("dKey").classList.remove("open"); $("devScreen").querySelector(".dev").inert = false; $("dKeyBtn").inert = false; setTimeout(() => $("dKeyBtn").focus(), 50); }
 $("dKeyBtn").onclick = openKey; $("dMapBtn").onclick = () => { if (G.active || DEV.state === "pick") return; clickSnd(); showMap(); }; $("dKeyClose").onclick = closeKey;

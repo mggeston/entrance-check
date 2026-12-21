@@ -94,11 +94,21 @@
   #dKey dl { margin:0; } #dKey dt { font-weight:700; margin-top:8px; } #dKey dd { margin:2px 0 0; }
   #dKey .sw { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
   #dKeyClose { width:100%; min-height:52px; margin-top:16px; border:none; border-radius:12px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
+  #btnInstr { position:absolute; z-index:1000; left:50%; transform:translateX(-50%); top:calc(10px + env(safe-area-inset-top)); min-height:48px; padding:0 20px; border-radius:24px; border:1px solid #d9dde3; background:#fff;
+              color:#0a4fb8; display:flex; align-items:center; font:600 17px/1 -apple-system, system-ui, sans-serif; text-decoration:underline; box-shadow:0 1px 4px rgba(0,0,0,.2); }
+  #instr { position:fixed; inset:0; z-index:1300; display:none; background:#fff; color:#1b1d21; overflow:auto; -webkit-overflow-scrolling:touch; }
+  #instr.open { display:block; }
+  #instr .page { max-width:640px; margin:0 auto; padding:calc(18px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); font:18px/1.5 -apple-system, system-ui, sans-serif; }
+  #instr h1 { margin:0 0 10px; font-size:28px; line-height:1.2; } #instr h2 { margin:28px 0 6px; font-size:23px; line-height:1.25; } #instr h3 { margin:20px 0 4px; font-size:19px; }
+  #instr p { margin:0 0 12px; } #instr ul, #instr ol { margin:0 0 12px; padding-left:26px; } #instr li { margin:4px 0; }
+  .instrClose { min-height:52px; padding:0 24px; border:none; border-radius:26px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
+  #instrTop { margin-bottom:18px; }
   .sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 </style>
 </head>
 <body>
 <div id="mapScreen">
+  <a id="btnInstr" href="#instructions">Instructions</a>
   <button id="btnDevice">Waychain</button>
   <h1 id="srIntro" class="sr" tabindex="-1">Doors near you, within 800 metres, nearest first. Swipe right to go through them. Each one says its distance and direction. Double-tap a door, then double-tap again to start guiding. To choose a door with the Waychain buttons instead, swipe left.</h1>
   <div id="srList"></div>
@@ -122,6 +132,56 @@
       <button class="bad" id="sClear">Delete sessions on this phone…</button>
       <button id="sClose">Close</button>
     </div>
+  </div>
+</div>
+<div id="instr" role="dialog" aria-modal="true" aria-labelledby="instrTitle">
+  <div class="page">
+    <button class="instrClose" id="instrTop">Close</button>
+    <h1 id="instrTitle" tabindex="-1">Welcome to Waychain</h1>
+    <p>Waychain is a program in development that aims to guide blind and partially sighted people to doors and other important places, particularly in city centres and other busy areas. It's designed for the last stretch of a journey when you know you're nearby, but not exactly where the door is.</p>
+    <p>Waychain is a prototype. It doesn't replace cane, guide dog or usual mobility skills, and it won't warn you about obstacles, kerbs or traffic.</p>
+    <h2>Before you start</h2>
+    <ul>
+      <li>Turn off silent mode, or you won't hear the speech.</li>
+      <li>Turn your volume up.</li>
+      <li>Allow location and motion access when asked.</li>
+      <li>Hold your phone in front of you, screen facing up.</li>
+    </ul>
+    <h2>The map</h2>
+    <p>The map shows nearby doors, nearest first. With VoiceOver, swipe to move through them. Select a door, then choose Guide.</p>
+    <h2>The guide screen</h2>
+    <p>The guide screen works like the Waychain device. It has three buttons:</p>
+    <ul>
+      <li>Next, at the top</li>
+      <li>Main, in the middle</li>
+      <li>Back, at the bottom</li>
+    </ul>
+    <h3>To choose a door</h3>
+    <ol>
+      <li>Press Main once to hear the doors near you.</li>
+      <li>Press Next or Back to move through the list.</li>
+      <li>When you hear the door you want, press Main once to start guiding.</li>
+    </ol>
+    <h3>While you're being guided</h3>
+    <ul>
+      <li>Press Main once to hear the door's name and distance again.</li>
+      <li>Press Main twice quickly to hear which way you're facing.</li>
+      <li>Press and hold Main for about two seconds to stop guiding.</li>
+    </ul>
+    <h3>When you reach the door</h3>
+    <ul>
+      <li>Press Next three times quickly, then use Next or Back to pick the door you're at, and press Main to confirm.</li>
+    </ul>
+    <h2>Following the sounds</h2>
+    <ul>
+      <li>Ticks get faster as you get closer.</li>
+      <li>The tone gets higher when you're facing the right way. Turn slowly until it's highest, then walk.</li>
+      <li>A rising chime means you've arrived.</li>
+    </ul>
+    <h2>Helping us improve</h2>
+    <p>When you're standing at the real door of a place, press Next three times and choose the door. This teaches Waychain where doors really are. Please only do this when you're actually at the door.</p>
+    <p>When you've finished, choose Export session data and send us the file. It includes your location during the walk, so only share it with the Waychain team.</p>
+    <button class="instrClose" id="instrEnd">Close</button>
   </div>
 </div>
 <div id="devScreen" aria-hidden="true" aria-label="Waychain device">
@@ -188,6 +248,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=17"></script>
+<script src="waychain.js?v=18"></script>
 </body>
 </html>
