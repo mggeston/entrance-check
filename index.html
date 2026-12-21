@@ -21,6 +21,9 @@
   .me { width:18px; height:18px; border-radius:50%; background:#0a5bd3; border:3px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.35); pointer-events:none; }
   #btnSettings { position:absolute; z-index:1000; right:calc(10px + env(safe-area-inset-right)); top:calc(10px + env(safe-area-inset-top)); width:48px; height:48px;
                  border-radius:24px; border:1px solid #d9dde3; background:#fff; font-size:22px; box-shadow:0 1px 4px rgba(0,0,0,.2); }
+  #btnLocate, #btnDevice { position:absolute; z-index:1000; bottom:calc(60px + env(safe-area-inset-bottom)); height:52px; border-radius:26px; box-shadow:0 1px 4px rgba(0,0,0,.3); }
+  #btnLocate { right:calc(10px + env(safe-area-inset-right)); width:52px; padding:0; border:1px solid #d9dde3; background:#fff; color:#0a5bd3; display:flex; align-items:center; justify-content:center; }
+  #btnDevice { left:50%; transform:translateX(-50%); padding:0 26px; border:none; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
   #card { position:absolute; z-index:1001; left:0; right:0; bottom:0; background:#fff; border-radius:18px 18px 0 0; box-shadow:0 -2px 14px rgba(0,0,0,.2);
           padding:16px 16px calc(16px + env(safe-area-inset-bottom)); transform:translateY(110%); transition:transform .18s ease; }
   #card.open { transform:none; }
@@ -96,9 +99,11 @@
 </head>
 <body>
 <div id="mapScreen">
-  <h1 id="srIntro" class="sr" tabindex="-1">Doors near you, within 800 metres, nearest first. Swipe right to go through them. Each one says its distance and direction. Double-tap a door, then double-tap again to start guiding.</h1>
+  <button id="btnDevice">Waychain</button>
+  <h1 id="srIntro" class="sr" tabindex="-1">Doors near you, within 800 metres, nearest first. Swipe right to go through them. Each one says its distance and direction. Double-tap a door, then double-tap again to start guiding. To choose a door with the Waychain buttons instead, swipe left.</h1>
   <div id="srList"></div>
   <div id="map" aria-hidden="true"></div>
+  <button id="btnLocate" title="Go to my location" aria-hidden="true" tabindex="-1"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></button>
   <button id="btnSettings" aria-label="Settings and export">⚙︎</button>
   <div id="card" role="dialog" aria-labelledby="cName">
     <button id="cClose" aria-label="Close">×</button>
@@ -183,6 +188,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=10"></script>
+<script src="waychain.js?v=12"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-11";
+const BUILD = "device-12";
 // Two areas. The map always shows the doors of both. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -847,7 +847,7 @@ function mapBtnState() { const b = $("dMapBtn"); if (b) b.hidden = !!(G.active |
 setInterval(() => { const l = $("dLed"); if (!l) return; l.className = "led " + (G.active ? (PF.ready() ? "guiding" : "finding") : DEV.state === "pick" ? "pick" : ""); mapBtnState(); }, 300);
 
 // ================================================================ screens
-function showDevice(intro) { $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("devScreen").classList.add("on"); $("devScreen").removeAttribute("aria-hidden"); closeCard(); setTimeout(() => $(intro ? "dIntro" : "dMain").focus(), 50); }
+function showDevice(intro) { $("dIntro").hidden = !intro; $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("devScreen").classList.add("on"); $("devScreen").removeAttribute("aria-hidden"); closeCard(); setTimeout(() => $(intro ? "dIntro" : "dMain").focus(), 50); }
 function showMap() { $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); }
 bindButton($("dMain"), "MAIN"); bindButton($("dNext"), "NEXT"); bindButton($("dBack"), "BACK");
 
@@ -941,6 +941,11 @@ function drawMe() {
 // if you move the map yourself before your position is found, it is not pulled back to you
 map.on("dragstart", () => { centred = true; }); map.on("zoomstart", e => { if (e.originalEvent) centred = true; });
 setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); refreshPins(false); ourBuildings(); } }, 2000);
+// "My location": bring the map back to you. If you aren't found yet, it goes there as soon as you are.
+$("btnLocate").onclick = () => { const me = myLL(); if (!me) { centred = false; toast("Finding your position…"); return; }
+  centred = true; drawMe(); map.flyTo({ center: [me.lon, me.lat], zoom: Math.max(map.getZoom(), 17), duration: 800 }); };
+// "Waychain": the device without guiding. NEXT, BACK and MAIN choose from the doors near you.
+$("btnDevice").onclick = () => { startSensors(); const k = areaHere(); if (k) loadGuide(k); DEV.state = "idle"; showDevice(false); };
 let selViaSR = false;
 function guideLabel() { if (sel) $("cGuide").setAttribute("aria-label", `Guide to ${sel.properties.name}` + (pinMeta(sel) ? `, ${pinMeta(sel)}` : "") + ". Double-tap to start."); }
 function openCard(f, viaSR) {
@@ -1004,10 +1009,10 @@ setInterval(exportBtnState, 500);
 // Guidance data follows where you are: the first GPS fix loads the other area's data if you are clearly there.
 // Moving the map changes nothing (both areas' doors are always on it).
 function areaDist(k, lat, lon) { return Math.hypot((lat - AREAS[k].lat) * 110540, (lon - AREAS[k].lon) * 111320 * Math.cos(lat * Math.PI / 180)); }
+function areaHere() { if (!S.gps) return null; const d = k => areaDist(k, S.gps.lat, S.gps.lon), k = Object.keys(AREAS).sort((a, b) => d(a) - d(b))[0]; return d(k) < 15000 ? k : null; }
 let areaChecked = false;
 setInterval(() => { if (areaChecked || !S.gps || G.active || pendingStart) return; areaChecked = true;
-  const best = Object.keys(AREAS).sort((a, b) => areaDist(a, S.gps.lat, S.gps.lon) - areaDist(b, S.gps.lat, S.gps.lon))[0];
-  if (best !== AREA && areaDist(best, S.gps.lat, S.gps.lon) < 15000) loadGuide(best); }, 1000);
+  const k = areaHere(); if (k) loadGuide(k); }, 1000);
 
 // ---- load data: the doors of every area
 const DOOR_AREA = {};
