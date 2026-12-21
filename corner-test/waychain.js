@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-24-corner-test";
+const BUILD = "device-26-corner-test";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -1192,8 +1192,12 @@ $("voWhere").onclick = () => voPress("where_am_i", () => say(whereWords2()));
 $("voAt").onclick = () => voPress("at_door", () => { atDoorStart(true); if (DEV.state === "pick") { voDraw(); setTimeout(() => $("voPickTitle").focus({ preventScroll: true }), 50); } });
 $("voStop").onclick = () => voPress("stop", () => { if (DEV.state === "guiding") { mainHold(); voThen("voTitle"); } });
 $("voCancel").onclick = () => voPress("cancel", () => { if (DEV.state === "pick") { mainHold(); voThen("voTitle"); } });
-$("voHelp").onclick = () => { $("dHelp").classList.add("open"); $("devScreen").inert = true; setTimeout(() => $("dHelpTitle").focus(), 50); };
-function closeHelp() { $("dHelp").classList.remove("open"); $("devScreen").inert = false; setTimeout(() => $("voHelp").focus({ preventScroll: true }), 50); }
+// Instructions while guiding: an ordinary full page, not a pop-up. VoiceOver is moved onto it first, and only then is the device
+// page behind it switched off (switching it off first can leave VoiceOver stranded on an iPhone)
+const helpOpen = () => $("dHelp").classList.contains("open");
+$("voHelp").onclick = () => { devLog("vo_instructions"); $("dHelp").classList.add("open"); $("dHelp").scrollTop = 0; $("dHelpTitle").focus({ preventScroll: true });
+  setTimeout(() => { if (!helpOpen()) return; if (!$("dHelp").contains(document.activeElement)) $("dHelpTitle").focus({ preventScroll: true }); $("devScreen").inert = true; }, 400); };
+function closeHelp() { $("devScreen").inert = false; $($("voHelp").hidden ? "voTitle" : "voHelp").focus({ preventScroll: true }); $("dHelp").classList.remove("open"); }
 $("dHelpClose").onclick = $("dHelpTop").onclick = closeHelp;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dHelp").classList.contains("open")) closeHelp(); });
 setInterval(() => { if ($("devScreen").classList.contains("on")) voDraw(); }, 300);
