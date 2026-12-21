@@ -89,13 +89,12 @@
              border:none; background:#1a7f37; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
   #dExport[hidden] { display:none; }
   #dKey { position:fixed; inset:0; z-index:2600; display:none; background:rgba(20,22,24,.55); align-items:flex-end; justify-content:center; }
-  #dHelp { position:fixed; inset:0; z-index:2600; display:none; background:rgba(20,22,24,.55); align-items:flex-end; justify-content:center; }
+  #dHelp { position:fixed; inset:0; z-index:2600; display:none; background:#fff; color:#1b1d21; overflow:auto; -webkit-overflow-scrolling:touch; }
   #dKey.open { display:flex; }
-  #dHelp.open { display:flex; }
+  #dHelp.open { display:block; }
   #dKey .box { background:#fff; color:#1b1d21; width:min(560px, 100%); max-height:88vh; overflow:auto; border-radius:18px 18px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom));
                font:16px/1.4 -apple-system, system-ui, sans-serif; }
-  #dHelp .box { background:#fff; color:#1b1d21; width:min(560px, 100%); max-height:88vh; overflow:auto; border-radius:18px 18px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom));
-               font:16px/1.4 -apple-system, system-ui, sans-serif; }
+  #dHelp .page { max-width:640px; margin:0 auto; padding:calc(18px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); font:18px/1.5 -apple-system, system-ui, sans-serif; }
   #dKey h2 { margin:0 0 8px; font-size:22px; } #dKey h3 { margin:16px 0 4px; font-size:17px; }
   #dHelp h2 { margin:0 0 8px; font-size:22px; } #dHelp h3 { margin:16px 0 4px; font-size:17px; }
   #dKey dl { margin:0; } #dKey dt { font-weight:700; margin-top:8px; } #dKey dd { margin:2px 0 0; }
@@ -230,7 +229,7 @@
     <button id="voWhere" class="sr">Where am I?</button>
     <button id="voStop" class="sr" hidden>Stop guiding</button>
     <button id="voAt" class="sr" hidden>I'm at the door</button>
-    <button id="voHelp" class="sr" aria-haspopup="dialog" hidden>Instructions</button>
+    <button id="voHelp" class="sr" hidden>Instructions</button>
   </div>
   <div id="voPick" hidden>
     <h2 id="voPickTitle" class="sr" tabindex="-1">Which door are you at? Swipe right through the list, then double-tap the door.</h2>
@@ -300,9 +299,9 @@
     <button id="dKeyClose">Close</button>
   </div>
 </div>
-<div id="dHelp" role="dialog" aria-modal="true" aria-labelledby="dHelpTitle">
-  <div class="box">
-    <h2 id="dHelpTitle" tabindex="-1">Instructions</h2>
+<div id="dHelp">
+  <div class="page">
+    <h2 id="dHelpTitle" tabindex="-1">How to use Waychain. Swipe right to read.</h2>
     <button id="dHelpTop">Close</button>
     <h3>Following the sounds</h3>
     <ul>
@@ -331,6 +330,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=23"></script>
+<script src="waychain.js?v=26"></script>
 </body>
 </html>
