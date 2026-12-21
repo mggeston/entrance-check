@@ -25,8 +25,8 @@
   #btnLocate { right:calc(10px + env(safe-area-inset-right)); width:52px; padding:0; border:1px solid #d9dde3; background:#fff; color:#0a5bd3; display:flex; align-items:center; justify-content:center; }
   #btnDevice { left:50%; transform:translateX(-50%); padding:0 26px; border:none; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
   #card { position:absolute; z-index:1001; left:0; right:0; bottom:0; background:#fff; border-radius:18px 18px 0 0; box-shadow:0 -2px 14px rgba(0,0,0,.2);
-          padding:16px 16px calc(16px + env(safe-area-inset-bottom)); transform:translateY(110%); transition:transform .18s ease; }
-  #card.open { transform:none; }
+          padding:16px 16px calc(16px + env(safe-area-inset-bottom)); transform:translateY(110%); visibility:hidden; transition:transform .18s ease, visibility 0s .18s; }
+  #card.open { transform:none; visibility:visible; transition:transform .18s ease; }
   #card h2 { margin:0 40px 4px 0; font-size:22px; } #cMeta { color:#4b5560; margin-bottom:12px; }
   #cGuide { width:100%; min-height:64px; font-size:22px; font-weight:700; border:none; border-radius:16px; background:#1a7f37; color:#fff; }
   #cClose { position:absolute; right:10px; top:8px; border:none; background:none; font-size:28px; width:44px; height:44px; }
@@ -105,13 +105,13 @@
   <div id="map" aria-hidden="true"></div>
   <button id="btnLocate" title="Go to my location" aria-hidden="true" tabindex="-1"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></button>
   <button id="btnSettings" aria-label="Settings and export">⚙︎</button>
-  <div id="card" role="dialog" aria-labelledby="cName">
+  <div id="card" role="dialog" aria-modal="true" aria-labelledby="cName">
     <button id="cClose" aria-label="Close">×</button>
     <h2 id="cName"></h2>
     <div id="cMeta"></div>
     <button id="cGuide">Guide</button>
   </div>
-  <div id="settings" role="dialog" aria-label="Settings and export">
+  <div id="settings" role="dialog" aria-modal="true" aria-label="Settings and export">
     <div class="box">
       <h2 style="margin:0 0 6px">Settings and export</h2>
       <div class="help" id="sStat"></div>
@@ -188,6 +188,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=12"></script>
+<script src="waychain.js?v=13"></script>
 </body>
 </html>

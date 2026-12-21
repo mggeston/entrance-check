@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-12";
+const BUILD = "device-13";
 // Two areas. The map always shows the doors of both. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -848,7 +848,7 @@ setInterval(() => { const l = $("dLed"); if (!l) return; l.className = "led " + 
 
 // ================================================================ screens
 function showDevice(intro) { $("dIntro").hidden = !intro; $("mapScreen").setAttribute("aria-hidden", "true"); $("mapScreen").inert = true; $("devScreen").classList.add("on"); $("devScreen").removeAttribute("aria-hidden"); closeCard(); setTimeout(() => $(intro ? "dIntro" : "dMain").focus(), 50); }
-function showMap() { $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); }
+function showMap() { $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); setTimeout(() => $("srIntro").focus({ preventScroll: true }), 50); }
 bindButton($("dMain"), "MAIN"); bindButton($("dNext"), "NEXT"); bindButton($("dBack"), "BACK");
 
 // ---- map: vector map (sharp at every zoom, rotates with two fingers). OpenStreetMap data via OpenFreeMap.
@@ -910,7 +910,9 @@ function drawPins() {
   refreshPins(true);
 }
 // VoiceOver door list: the doors within 800 m of you, nearest first, whatever part of the map is on screen.
-const SR_MAX = 800; let lastOrder = null;
+// The order only changes once you have moved 10 m, and each door keeps its own button, so location wobble
+// doesn't move VoiceOver off the door it is on.
+const SR_MAX = 800, SR_MOVE = 10; let lastOrder = null, lastOrderAt = null;
 function refreshPins(force) {
   const box = $("srList"); if (!box) return;
   const me = myLL();
@@ -918,14 +920,17 @@ function refreshPins(force) {
   if (me) list = features.map(f => ({ f, dist: llDist(me, f.geometry.coordinates[1], f.geometry.coordinates[0]) })).filter(x => x.dist <= SR_MAX).sort((a, b) => a.dist - b.dist);
   const order = !me ? "none" : list.map(x => x.f.properties.id).join(",");
   const inList = box.contains(document.activeElement);
-  if (force || (order !== lastOrder && !inList)) {
-    lastOrder = order; box.textContent = "";
+  const moved = !me || !lastOrderAt || llDist(lastOrderAt, me.lat, me.lon) >= SR_MOVE;
+  if (force || (order !== lastOrder && !inList && moved)) {
+    lastOrder = order; lastOrderAt = me; const have = {};
+    [...box.children].forEach(n => { if (n.dataset.id && list.some(x => x.f.properties.id === n.dataset.id)) have[n.dataset.id] = n; else n.remove(); });
     if (!me) { const t = document.createElement("p"); t.textContent = "Finding your position. The doors near you will be listed here, nearest first."; box.appendChild(t); }
     else if (!list.length) { const t = document.createElement("p"); t.textContent = "No doors within 800 metres of you."; box.appendChild(t); }
-    list.forEach(({ f }) => { const b = document.createElement("button"); b.className = "sr"; b.dataset.id = f.properties.id;
-      b.addEventListener("click", () => openCard(f, true)); box.appendChild(b); });
+    list.forEach(({ f }, i) => { let b = have[f.properties.id];
+      if (!b) { b = document.createElement("button"); b.className = "sr"; b.dataset.id = f.properties.id; b.addEventListener("click", () => openCard(f, true)); }
+      if (box.children[i] !== b) box.insertBefore(b, box.children[i] || null); });
   }
-  box.querySelectorAll("button").forEach(b => { const q = pins[b.dataset.id]; if (q) b.textContent = pinLabel(q.f); });
+  box.querySelectorAll("button").forEach(b => { const q = pins[b.dataset.id]; const t = q && pinLabel(q.f); if (t && b.textContent !== t) b.textContent = t; });
   if (sel) { $("cMeta").textContent = pinMeta(sel) || "Finding your position…"; guideLabel(); }
 }
 function ring(lat, lon, r) { const pts = []; for (let k = 0; k <= 48; k++) { const a = k / 48 * 2 * Math.PI; pts.push([lon + r * Math.sin(a) / (111320 * Math.cos(lat * Math.PI / 180)), lat + r * Math.cos(a) / 110540]); } return pts; }
@@ -956,7 +961,8 @@ function openCard(f, viaSR) {
   setTimeout(() => $("cGuide").focus(), viaSR ? 350 : 50);
 }
 function closeCard() { $("card").classList.remove("open"); sel = null; Object.values(pins).forEach(q => q.el.classList.remove("sel")); }
-$("cClose").onclick = closeCard;
+// closing the pop-up puts VoiceOver back on the door you had chosen
+$("cClose").onclick = () => { const b = selViaSR && sel && [...$("srList").children].find(n => n.dataset.id === sel.properties.id); closeCard(); if (b) setTimeout(() => b.focus({ preventScroll: true }), 50); };
 map.on("click", closeCard);
 // VoiceOver: the guide screen's instructions are read first; guiding starts when they end (or at the first button press)
 let pendingStart = null, swallowUntil = 0;
@@ -984,7 +990,7 @@ function sessStat() { const a = loadAll(); const n = a.sessions.reduce((s, x) =>
   $("sStat").textContent = `On this phone: ${a.sessions.length} sessions, ${n} guided walks, ${m} "at the door" confirmations. About ${Math.round(JSON.stringify(a).length / 1024)} KB.`; }
 function speechLabel() { $("sSpeech").textContent = prefs.speech === "voiceover" ? "Spoken by: VoiceOver (tap to use the app's own voice)" : "Spoken by: the app's own voice (tap if you use VoiceOver)"; }
 $("btnSettings").onclick = () => { persist(); sessStat(); speechLabel(); $("settings").classList.add("open"); setTimeout(() => $("sClose").focus(), 50); };
-$("sClose").onclick = () => $("settings").classList.remove("open");
+$("sClose").onclick = () => { $("settings").classList.remove("open"); $("btnSettings").focus(); };
 // ---- button key on the device screen (seen and read by VoiceOver; the device behind it is hidden while open)
 function openKey() { $("dKey").classList.add("open"); $("devScreen").querySelector(".dev").inert = true; $("dKeyBtn").inert = true; setTimeout(() => $("dKeyTitle").focus(), 50); }
 function closeKey() { $("dKey").classList.remove("open"); $("devScreen").querySelector(".dev").inert = false; $("dKeyBtn").inert = false; setTimeout(() => $("dKeyBtn").focus(), 50); }
