@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-32";
+const BUILD = "device-33";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -1159,7 +1159,7 @@ function whereWords2() {
   }
   out.unshift(first);
   if (out.length === 1 && !mark && !shops.ahead) out.push("No named road beside you.");
-  const js = GD.junctions.map(j => ({ names: j.names.filter(n => !/^unnamed /.test(n)), x: j.x, y: j.y, d: Math.hypot(j.x - me.x, j.y - me.y) })).filter(j => j.names.length > 1).sort((a, b) => a.d - b.d);
+  const js = (GD.corners || GD.junctions).map(j => ({ names: j.names.filter(n => !/^unnamed /.test(n)), x: j.x, y: j.y, d: Math.hypot(j.x - me.x, j.y - me.y) })).filter(j => j.names.length > 1).sort((a, b) => a.d - b.d);
   if (js.length && js[0].d <= 300) { const j = js[0];
     if (j.d < Math.max(3, me.sd)) out.push(`You are at the corner of ${joinNames(j.names)}.`);     // too close to say which way it is
     else out.push(`Nearest corner is ${joinNames(j.names)}, ${Math.round(j.d)} metres` + (known ? `, ${quarter(norm180(bearing(me.x, me.y, j.x, j.y) - S.heading))}.` : ".")); }
