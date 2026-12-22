@@ -17,13 +17,15 @@
   .pin { width:28px; height:28px; display:flex; align-items:center; justify-content:center; cursor:pointer; }
   .pin span { width:16px; height:16px; border-radius:50%; background:#c4302b; border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.45); }
   .pin.sel span { width:22px; height:22px; outline:3px solid #f2c200; }
+  .pin.own { width:44px; height:44px; z-index:2; } .pin.own path { fill:#5a189a; stroke:#fff; stroke-width:2.4; stroke-linejoin:round; paint-order:stroke; } .pin.own svg { overflow:visible; filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px rgba(0,0,0,.6)); }
+  .pin.own.sel path { stroke:#f2c200; stroke-width:4.5; }
   .pin:focus-visible { outline:3px solid #0a5bd3; border-radius:50%; }
-  .me { width:18px; height:18px; border-radius:50%; background:#0a5bd3; border:3px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.35); pointer-events:none; }
+  .me { z-index:3; width:18px; height:18px; border-radius:50%; background:#0a5bd3; border:3px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.35); pointer-events:none; }
   #btnSettings { position:absolute; z-index:1000; right:calc(10px + env(safe-area-inset-right)); top:calc(10px + env(safe-area-inset-top)); width:48px; height:48px;
                  border-radius:24px; border:1px solid #d9dde3; background:#fff; font-size:22px; box-shadow:0 1px 4px rgba(0,0,0,.2); }
-  #btnLocate, #btnDevice { position:absolute; z-index:1000; bottom:calc(44px + env(safe-area-inset-bottom)); height:52px; border-radius:26px; box-shadow:0 1px 4px rgba(0,0,0,.3); }
-  #btnLocate { right:calc(10px + env(safe-area-inset-right)); width:52px; padding:0; border:1px solid #d9dde3; background:#fff; color:#0a5bd3; display:flex; align-items:center; justify-content:center; }
-  #btnDevice { left:50%; transform:translateX(-50%); padding:0 26px; border:none; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
+  /* the four round buttons, spread evenly along the bottom */
+  #mapBtns { position:absolute; z-index:1000; left:0; right:0; bottom:calc(44px + env(safe-area-inset-bottom)); max-width:460px; margin:0 auto; padding:0 calc(26px + env(safe-area-inset-right)) 0 calc(26px + env(safe-area-inset-left)); display:flex; justify-content:space-between; pointer-events:none; }
+  #mapBtns button { pointer-events:auto; width:52px; height:52px; padding:0; border-radius:26px; border:1px solid #d9dde3; background:#fff; color:#0a5bd3; display:flex; align-items:center; justify-content:center; box-shadow:0 1px 4px rgba(0,0,0,.3); touch-action:manipulation; }
   #card { position:absolute; z-index:1003; left:0; right:0; bottom:0; background:#fff; border-radius:18px 18px 0 0; box-shadow:0 -2px 14px rgba(0,0,0,.2);
           padding:16px 16px calc(16px + env(safe-area-inset-bottom)); transform:translateY(110%); visibility:hidden; transition:transform .18s ease, visibility 0s .18s; }
   #card.open { transform:none; visibility:visible; transition:transform .18s ease; }
@@ -118,24 +120,24 @@
   #voMain .sr, #voPick .sr { position:relative; display:block; margin:0 0 1px; }
   #voMain .sr[hidden] { display:none; }
   /* ---- the magnifying glass, and the doors page it opens (search and nearby doors). Text follows the iPhone's own Larger Text setting */
-  #btnSearch { position:absolute; z-index:1000; left:calc(10px + env(safe-area-inset-left)); bottom:calc(44px + env(safe-area-inset-bottom)); width:52px; height:52px; padding:0; border-radius:26px;
-               border:1px solid #d9dde3; background:#fff; color:#0a5bd3; display:flex; align-items:center; justify-content:center; box-shadow:0 1px 4px rgba(0,0,0,.3); touch-action:manipulation; }
-  @media (pointer:coarse) { @supports (font:-apple-system-body) { #doors, #card { font:-apple-system-body; } } }
-  #doors { position:fixed; inset:0; z-index:1002; display:none; overflow:auto; -webkit-overflow-scrolling:touch; background:#fff; color:#1b1f24;
+  @media (pointer:coarse) { @supports (font:-apple-system-body) { #doors, #card, #own { font:-apple-system-body; } } }
+  #doors, #own { position:fixed; inset:0; z-index:1002; display:none; overflow:auto; -webkit-overflow-scrolling:touch; background:#fff; color:#1b1f24;
            padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
-  #doors.open { display:block; } #doors > div { max-width:640px; margin:0 auto; }
-  #doors h1 { margin-top:.7em !important; }
-  #doors h1, #doors h2 { font-size:1.35em; line-height:1.2; margin:0 0 .4em; } #doors h2 { margin-top:1.1em; } #doors p { margin:.5em 0; }
-  #doors label { display:block; font-weight:600; margin-bottom:.25em; }
-  #findBox { display:block; width:100%; min-height:52px; padding:8px 12px; font:inherit; font-size:max(1em, 16px); color:#1b1f24; background:#fff; border:2px solid #4b5560; border-radius:10px; -webkit-appearance:none; appearance:none; }
+  #own { z-index:1004; } .panel.open { display:block !important; } .panel > div { max-width:640px; margin:0 auto; }
+  .panel h1 { margin-top:.7em !important; }
+  .panel h1, .panel h2 { font-size:1.35em; line-height:1.2; margin:0 0 .4em; overflow-wrap:anywhere; } .panel h2 { margin-top:1.1em; } .panel h3 { font-size:1.1em; margin:1em 0 0; overflow-wrap:anywhere; } .panel p { margin:.5em 0; overflow-wrap:anywhere; }
+  .panel label { display:block; font-weight:600; margin-bottom:.25em; overflow-wrap:anywhere; }
+  #findBox, #ownBox { display:block; width:100%; min-height:52px; padding:8px 12px; font:inherit; font-size:max(1em, 16px); color:#1b1f24; background:#fff; border:2px solid #4b5560; border-radius:10px; -webkit-appearance:none; appearance:none; }
   #findBox::-webkit-search-cancel-button { display:none; }   /* it has no label; Clear search does its job */
   .row { display:flex; flex-wrap:wrap; gap:10px; margin-top:10px; }
-  #doors button { font:inherit; font-weight:600; min-height:52px; padding:8px 18px; border-radius:10px; border:2px solid #0a3f94; background:#fff; color:#0a3f94; touch-action:manipulation; }
-  #doors #btnFind { background:#0a3f94; color:#fff; }
-  #doors ul { list-style:none; margin:10px 0 0; padding:0; } #doors li { margin:0 0 10px; }
-  #doors .door { display:block; width:100%; text-align:left; font-weight:400; border-color:#4b5560; color:#1b1f24; overflow-wrap:anywhere; }
-  #doors :focus-visible, #card :focus-visible, #mapWrap > :focus-visible { outline:4px solid #0a5bd3; outline-offset:2px; }
-  #doors h1:focus, #doors h2:focus { outline:none; }
+  .panel button { font:inherit; font-weight:600; min-height:52px; padding:8px 18px; border-radius:10px; border:2px solid #0a3f94; background:#fff; color:#0a3f94; touch-action:manipulation; overflow-wrap:anywhere; max-width:100%; }
+  .panel #btnFind, .panel .main { background:#0a3f94; color:#fff; }
+  .panel ul { list-style:none; margin:10px 0 0; padding:0; } .panel li { margin:0 0 10px; }
+  .panel .door { display:block; width:100%; text-align:left; font-weight:400; border-color:#4b5560; color:#1b1f24; overflow-wrap:anywhere; }
+  .panel :focus-visible, #card :focus-visible, #mapWrap > :focus-visible, #mapBtns :focus-visible { outline:4px solid #0a5bd3; outline-offset:2px; }
+  .panel h1:focus, .panel h2:focus, .panel p:focus { outline:none; }
+  .bar { height:12px; border:2px solid #0a3f94; border-radius:8px; overflow:hidden; margin:.8em 0; } .bar span { display:block; height:100%; background:#0a3f94; animation:fill 15s linear both; } @keyframes fill { from { width:0; } to { width:100%; } }
+  #sOwnRow { display:flex; gap:12px; align-items:center; min-height:52px; margin-top:8px; } #sOwnRow[hidden] { display:none; } #sOwn { width:28px; height:28px; flex:none; margin:0; }
   #credits { position:absolute; z-index:999; right:0; bottom:0; padding:2px 6px calc(2px + env(safe-area-inset-bottom)); background:#fff; font:12px/24px -apple-system, system-ui, sans-serif; }
   #credits a { color:#1b1f24; margin-left:8px; display:inline-block; min-height:24px; }
 </style>
@@ -144,15 +146,18 @@
 <main id="mapScreen">
   <div id="mapWrap">
     <h1 id="mapTitle" class="sr" tabindex="-1">Map</h1>
-    <button id="btnSearch" aria-label="Search"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 20.5 20.5"/></svg></button>
+    <div id="mapBtns">
+      <button id="btnSearch" aria-label="Search"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 20.5 20.5"/></svg></button>
+      <button id="btnAdd" aria-label="Add a door where I'm standing"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(0 5.6)" d="M12 1.8l3.1 6.6 7.2.9-5.3 5 1.4 7.1L12 17.9l-6.4 3.5L7 14.3 1.7 9.3l7.2-.9z"/><path d="M23.4 1.8v7.2M19.8 5.4h7.2"/></svg></button>
+      <button id="btnWhere" aria-label="Where am I?"><svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 8.2a4.4 4.4 0 1 1 6.6 3.8c-1.5.9-2.2 1.7-2.2 3.4"/><path d="M12 19.6v.01" stroke-width="3"/></svg></button>
+      <button id="btnLocate" aria-label="Go to my location"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></button>
+    </div>
     <a id="btnInstr" href="#instructions">Instructions</a>
     <button id="btnSettings" aria-label="Settings and export"><span aria-hidden="true">⚙︎</span></button>
-    <button id="btnDevice">Waychain</button>
-    <button id="btnLocate" aria-label="Go to my location"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></button>
     <div id="map" aria-hidden="true"></div>
     <div id="credits"><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a><a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
   </div>
-  <div id="doors">
+  <div id="doors" class="panel">
     <div>
       <button type="button" id="findBack">Back to map</button>
       <h1 id="findTitle" tabindex="-1">Search doors</h1>
@@ -170,9 +175,14 @@
       <p id="nearMsg">Finding your position. The doors near you will be listed here.</p>
       <ul id="nearList" role="list" hidden></ul>
       <button type="button" id="btnMore" hidden>Show more</button>
+      <h2>Your doors</h2>
+      <p id="ownMsg" tabindex="-1" hidden></p>
+      <p id="ownNone">You haven't added any doors yet. To add one, go back to the map and press Add a door where I'm standing.</p>
+      <ul id="ownList" role="list" hidden></ul>
       <p><button type="button" id="findBack2">Back to map</button></p>
     </div>
   </div>
+  <div id="own" class="panel"></div>
   <div id="card" role="dialog" aria-modal="true" aria-labelledby="cName">
     <button id="cClose" aria-label="Close">×</button>
     <h2 id="cName"></h2>
@@ -184,8 +194,9 @@
       <h2 style="margin:0 0 6px">Settings and export</h2>
       <div class="help" id="sStat"></div>
       <button class="go" id="sExport">Export session data (private file)</button>
+      <label id="sOwnRow" hidden><input type="checkbox" id="sOwn"> Include your own doors in this export: their names, their positions, and recordings near them</label>
       <button id="sSpeech"></button>
-      <p class="help">The button key is on the device screen: the "Button key" button at the top right.</p>
+      <p class="help">The button key is on the Waychain page, which opens while you are being guided: the "Button key" button at the top right.</p>
       <p class="help">Session files contain your location. Save or send them only to your own computer, never to GitHub.</p>
       <button class="bad" id="sClear">Delete sessions on this phone…</button>
       <button id="sClose">Close</button>
@@ -215,6 +226,22 @@
       <li>Nearby doors are the ones within 200 metres. The list is made when you open the page, and only changes when you press Refresh.</li>
       <li>If no doors are listed, the page tells you why. Usually location is off.</li>
     </ul>
+    <h2>Adding your own doors</h2>
+    <ul>
+      <li>You can save doors of your own, such as a friend's house. Go to the door first.</li>
+      <li>On the map page, press the star button at the bottom, second from the left. With VoiceOver it is the next button after Search, called Add a door where I'm standing.</li>
+      <li>Stand still at the door for about 15 seconds. Waychain tells you when it starts, when it finishes, and how accurate it is.</li>
+      <li>Press Save, or Try again. Then type or dictate a name, and press Save door.</li>
+      <li>Your doors are stars on the map. They are also in search and in Nearby doors. Choose one and press Guide, as with any other door.</li>
+      <li>To rename a door, update its position or delete it, press the magnifying glass, then go to Your doors. It comes after Nearby doors.</li>
+      <li>Your doors are stored only on this phone. They could be lost if you clear Safari's data.</li>
+      <li>Your doors, and anything recorded near them, are left out of exports. To include them, tick the box in Settings and export.</li>
+    </ul>
+    <h2>Finding out where you are</h2>
+    <ul>
+      <li>On the map page, press the question mark button at the bottom, third from the left. VoiceOver calls it Where am I.</li>
+      <li>It tells you which way you're facing, and the roads and corners near you.</li>
+    </ul>
     <h2>Following the sounds</h2>
     <ul>
       <li>Waychain will guide you along walking routes where possible.</li>
@@ -225,8 +252,8 @@
       <li>Before a road or a car park lane, the ticks stop and it says what is there. It never says when to cross. The ticks start again once you're across.</li>
     </ul>
     <h2>The Waychain page with VoiceOver</h2>
+    <p>The Waychain page opens when you start guiding. When you stop, you go back to the map.</p>
     <p>There is a plain button for each action. Swipe right to move through them, and double-tap to press.</p>
-    <h3>While you're being guided</h3>
     <ul>
       <li>Where is the door: its name, distance and direction.</li>
       <li>Where am I: which way you're facing, and the roads and corners near you.</li>
@@ -234,24 +261,13 @@
       <li>I'm at the door: opens a list of the nearest doors. Double-tap the one you're at.</li>
       <li>Instructions: a short reminder of the sounds and buttons.</li>
     </ul>
-    <h3>When you're not being guided</h3>
-    <ul>
-      <li>Where am I.</li>
-      <li>Move to the map to select a door.</li>
-      <li>Export session data: appears after a walk.</li>
-    </ul>
     <h2>The Waychain page without VoiceOver</h2>
     <p>The page looks and works like the Waychain device. Its three buttons are Next at the top, Main in the middle and Back at the bottom.</p>
-    <h3>While you're being guided</h3>
+    <h3>On the way</h3>
     <ul>
       <li>Press Main once to hear the door's name, distance and direction.</li>
       <li>Press Main twice quickly to hear which way the door is, as a clock direction.</li>
       <li>Press and hold Main for about two seconds to stop guiding.</li>
-    </ul>
-    <h3>When you're not being guided</h3>
-    <ul>
-      <li>Press Main to hear where you are.</li>
-      <li>Press and hold Main for about two seconds to go back to the map.</li>
     </ul>
     <h3>When you reach the door</h3>
     <ul>
@@ -263,7 +279,7 @@
     <ul>
       <li>When you're standing at the real door of a place, use I'm at the door, or press Next three times. This teaches Waychain where doors really are.</li>
       <li>Please only do this when you're actually at the door.</li>
-      <li>When you've finished, stop guiding, press Export session data and send us the file.</li>
+      <li>When you've finished, stop guiding. On the map page, press Settings and export, then Export session data, and send us the file.</li>
       <li>The file includes your location during the walk, so only share it with the Waychain team.</li>
     </ul>
     <button class="instrClose" id="instrEnd">Close</button>
@@ -309,16 +325,11 @@
     <dl>
       <dt>Press once</dt>
       <dd>While guiding: hear the door's name, distance and direction.</dd>
-      <dd>Not guiding: where you are: which way you are facing, a well-known landmark, the road on your left or right (or nearby shops if there is no named road), and the nearest corner and which way it is.</dd>
       <dt>Press twice quickly</dt>
       <dd>While guiding: which way the door is, as a clock direction.</dd>
-      <dd>Not guiding: the same as pressing once.</dd>
       <dt>Hold for a second and a half</dt>
-      <dd>While guiding: stop guiding.</dd>
+      <dd>While guiding: stop guiding, and go back to the map.</dd>
       <dd>While choosing which door you are at: cancel.</dd>
-      <dd>Otherwise: go back to the map.</dd>
-      <dt>Map button (top left)</dt>
-      <dd>Goes back to the map. It is only there when you are not guiding.</dd>
     </dl>
     <h3>NEXT and BACK</h3>
     <dl>
@@ -367,8 +378,8 @@
     </ul>
     <h3>When you have finished</h3>
     <ul>
-      <li>Stop guiding.</li>
-      <li>Press Export session data.</li>
+      <li>Stop guiding. This takes you back to the map.</li>
+      <li>Press Settings and export, then Export session data.</li>
       <li>Send the file to Maggie on WhatsApp.</li>
     </ul>
     <button id="dHelpClose">Close</button>
@@ -377,6 +388,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=31"></script>
+<script src="waychain.js?v=32"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-31";
+const BUILD = "device-32";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -420,6 +420,15 @@ function say(text, interrupt = true, onDone) {
 
 // ---------------------------------------------------------------- sessions (private, on this phone)
 let SES = null, G = { active: false };
+// The user's own doors stay on this phone. Walks to them are kept in their own store, never in the sessions, so an export leaves them out
+// unless the user ticks the box in Settings. Their names are also taken out of anything else that is recorded.
+const OWN_NAMES = new Set(), OWN_LEFT = [], guidingOwn = () => !!(G.active && G.door && G.door.own); let OWN_WALKS = [], ownDB = null;
+const ownDbReady = new Promise(res => { try { const rq = indexedDB.open("waychain-own", 1); rq.onupgradeneeded = () => rq.result.createObjectStore("walks", { keyPath: "id" });
+  rq.onsuccess = () => { ownDB = rq.result; const g = ownDB.transaction("walks").objectStore("walks").getAll(); g.onsuccess = () => { const have = new Set(OWN_WALKS.map(w => w.id)); OWN_WALKS.push(...g.result.filter(w => !have.has(w.id))); res(true); }; g.onerror = () => res(false); };
+  rq.onerror = () => res(false); } catch (e) { res(false); } });
+const ownStore = f => ownDbReady.then(() => { if (ownDB) try { f(ownDB.transaction("walks", "readwrite").objectStore("walks")); } catch (e) { toast2("Could not save the recording of this walk"); } });
+function ownWalkPut(w) { w.session = SES && SES.id; const i = OWN_WALKS.findIndex(x => x.id === w.id); if (i >= 0) OWN_WALKS[i] = w; else OWN_WALKS.push(w); ownStore(s => s.put(w)); }
+function hideNames(v) { let t = JSON.stringify(v); const t0 = t; OWN_NAMES.forEach(n => { const q = JSON.stringify(n).slice(1, -1); if (t.includes(q)) t = t.replace(new RegExp("(^|[^\\p{L}\\p{N}])" + q.replace(/[\\^$.*+?()[\]{}|\/]/g, "\\$&") + "(?![\\p{L}\\p{N}])", "gu"), "$1your own door"); }); return t === t0 ? v : JSON.parse(t); }
 // Sessions are kept in IndexedDB (room for hundreds of MB of sensor data), with a copy in memory so that
 // Export can run instantly inside your tap (iPhone's Share sheet needs that).
 let ALL = [], DB = null;
@@ -446,7 +455,9 @@ function newSession() {
 }
 function persist() {
   if (!SES) return;
-  if (G.active && G.att) SES.live_attempt = Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door, in_progress: true, saved_at: new Date().toISOString() });
+  if (OWN_LEFT.length) ownTimes(SES, OWN_LEFT);      // near a door that was moved or deleted a moment ago
+  if (guidingOwn() && G.att) { delete SES.live_attempt; ownWalkPut(Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door, in_progress: true, saved_at: new Date().toISOString() })); }
+  else if (G.active && G.att) SES.live_attempt = Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door, in_progress: true, saved_at: new Date().toISOString() });
   else delete SES.live_attempt;
   const i = ALL.findIndex(s => s.id === SES.id);
   if (i >= 0) ALL[i] = SES; else ALL.push(SES);
@@ -456,7 +467,9 @@ setInterval(persist, 10000);
 window.addEventListener("pagehide", persist);
 document.addEventListener("visibilitychange", () => { if (document.hidden) persist(); });   // iPhone: switching app / locking
 function cur() { return G.active && G.att ? G.att.log : (SES ? SES.free : null); }
-function rec(kind, v) { const L = cur(); if (!L) return; (L[kind] = L[kind] || []).push(v);
+function rec(kind, v) { const L = cur(); if (!L || S.adding) return;      // nothing is recorded while one of the user's own doors is being added
+  if (OWN_NAMES.size && v !== undefined && (kind === "said" || kind === "speech" || kind === "ev") && !guidingOwn()) v = hideNames(v);
+  (L[kind] = L[kind] || []).push(v);
   // keep the between-attempt log from growing without limit
   if (!G.active && L[kind].length > 150000) L[kind].splice(0, L[kind].length - 150000); }
 function logEv(type, detail) { rec("ev", [Date.now(), type, detail]); }
@@ -473,7 +486,8 @@ function snapshot(door, why) {
     fused_to_map_door_m: e ? +Math.hypot(e.x - door.x, e.y - door.y).toFixed(1) : null, stride_m: +strideNow().toFixed(3), stride_source: strideSource(),
     compass_raw_deg: S.headRaw == null ? null : Math.round(S.headRaw), compass_correction_deg: 0, compass_street_diff_logged: +CMP.off.toFixed(1),
     facing: facingCheck(door, e) };
-  SES.at_door.push(s); if (G.active && G.att) G.att.at_door.push(s); persist();
+  if (door.own && !guidingOwn()) { ownWalkPut({ id: "p" + Date.now(), at_door: [s] }); return s; }
+  if (!door.own) SES.at_door.push(s); if (G.active && G.att) G.att.at_door.push(s); persist();
   return s;
 }
 
@@ -511,7 +525,7 @@ function learnCompass() {
 }
 // At a door you should be facing the shopfront: its inward direction is the opposite of the "out" arrow.
 function facingCheck(door, e) {
-  if (S.heading == null || !door.info) return null;
+  if (S.heading == null || !door.info || door.own) return null;      // nobody knows which way the wall of a user's own door faces
   const o = door.info.out, inward = bearing(0, 0, -o[0], -o[1]), err = norm180(S.heading - inward);
   const r = { heading_deg: Math.round(S.heading), shopfront_faces_deg: Math.round((inward + 180) % 360), off_by_deg: Math.round(err),
               verdict: Math.abs(err) <= 40 ? "facing this shopfront" : Math.abs(err) <= 120 ? "facing a different wall (door may be round the corner or on a side wall)" : "back to the shopfront" };
@@ -778,7 +792,7 @@ function askLocation(why) {
   if (!("geolocation" in navigator)) { setTimeout(() => locState("blocked"), 0); return; }
   if (LOC.id != null) { try { navigator.geolocation.clearWatch(LOC.id); } catch (e) {} }
   const gen = ++LOC.gen; LOC.asked = Date.now(); locLog("location_asked", why);
-  LOC.id = navigator.geolocation.watchPosition(p => { if (gen !== LOC.gen) return; locState("ok"); onGps(p); },
+  LOC.id = navigator.geolocation.watchPosition(p => { if (gen !== LOC.gen) return; locState("ok"); onGps(p); ownFix(p); },
     e => { if (gen !== LOC.gen) return; locLog("gps_error", e.code); if (e.code === 1) locState("blocked"); else if (!myLL()) locState("slow"); },
     { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
 }
@@ -796,7 +810,7 @@ const locShort = () => LOC.state === "blocked" ? "Location is off." : "Finding y
 // on the map: shown for looking at, and read out by VoiceOver (silent for everyone else)
 function tellVO(text, wait = 60) { const L = $("gLive"), k = tellVO.n = (tellVO.n || 0) + 1; L.textContent = ""; setTimeout(() => { if (k === tellVO.n) L.textContent = text; }, wait);
   setTimeout(() => { if (k === tellVO.n && L.textContent === text) L.textContent = ""; }, wait + 7000); }
-function locTell() { LOC.told = NEAR.told = true; toast(locWords(), 9000, true); tellVO(locWords()); }
+function locTell() { if (ownOpen()) return; LOC.told = NEAR.told = true; toast(locWords(), 9000, true); tellVO(locWords()); }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") askAgain("came back to the page"); });
 let lateTold = false;      // the question is still unanswered after 10 seconds: say so once
 setInterval(() => { if (!lateTold && locLate() && !myLL() && document.visibilityState === "visible" && !$("devScreen").classList.contains("on") && !$("instr").classList.contains("open")) { lateTold = true; locLog("location", "unanswered"); refreshPins(true); locTell(); } }, 1000);
@@ -810,8 +824,11 @@ function doorsList() {
     const p = f.properties, d = GD.doors[p.id];
     return { id: p.id, osm_id: p.osm_id, name: p.name, x: d.x, y: d.y, info: d, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0],
              method: p.method, confidence: p.confidence, colour: p.confidence_colour, status: p.status, street: p.street, building_type: p.building_type };
-  });
+  }).concat(features.filter(f => f.properties.own).map(ownDoor));
 }
+// one of the user's own doors, for guiding: a point, always unconfirmed, with no wall known
+function ownDoor(f) { const [lon, lat] = f.geometry.coordinates, [x, y] = ll2xy(lat, lon);
+  return { id: f.properties.id, osm_id: null, name: f.properties.name, own: true, x, y, info: { x, y, out: [0, 0], fdir: [0, 0], frontage: [[x, y], [x, y]] }, lat, lon, method: "own", confidence: null, colour: null, status: "unconfirmed", street: null, building_type: null }; }
 function whereAmI() {
   if (PF.ready()) { const e = PF.est(); return { x: e.x, y: e.y, sd: e.sd }; }
   if (S.gps && O) { const [x, y] = ll2xy(S.gps.lat, S.gps.lon); return { x, y, sd: S.gps.acc }; }
@@ -991,7 +1008,7 @@ function arrive(why, e, dist) {
 function endAttempt(outcome) {
   clearInterval(loop); loop = null;
   if (G.att) { G.att.meta.result = Object.assign({ t: new Date().toISOString() }, outcome); G.att.meta.ended = new Date().toISOString();
-    SES.attempts.push(Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door })); }
+    const a = Object.assign({}, G.att.meta, { log: G.att.log, at_door: G.att.at_door }); if (guidingOwn()) ownWalkPut(a); else SES.attempts.push(a); }
   G = { active: false }; persist();
 }
 // Watchdog: while guiding, a tick at least every 3 s unless speaking or arrived. If not, restart the sound.
@@ -1018,6 +1035,7 @@ function pullTo(x, y, sd, why) {   // move the position guesses towards a known 
   PF.stepsSinceReset = 0; PF.U = [0, 0]; PF.Dused = [0, 0]; PF.lastReset = { t: Date.now(), why }; logEv("reset", why);
 }
 function refineStride(d) {
+  if (d.own) { SES.lastTruth = null; return; }      // unconfirmed, and private: never used to measure stride
   const prev = SES.lastTruth;
   const info = { from: prev && prev.name, to: d.name };
   SES.lastTruth = { id: d.id, name: d.name, x: d.x, y: d.y, survey: d.method === "survey", t: Date.now() };
@@ -1034,13 +1052,13 @@ function refineStride(d) {
 function atDoorConfirmed(d) {
   const guided = G.active ? G.door : null;
   const s = snapshot(d, guided ? "at_door_confirmed_during_guidance" : "at_door_confirmed");
-  Object.assign(s, { ground_truth: true, build: BUILD, guided_to: guided ? { id: guided.id, name: guided.name } : null, same_as_guided: guided ? guided.id === d.id : null,
+  Object.assign(s, { ground_truth: true, build: BUILD, guided_to: guided && (d.own || !guided.own) ? { id: guided.id, name: guided.name } : null, same_as_guided: guided ? guided.id === d.id : null,
     orientation: { alpha: S.alpha == null ? null : Math.round(S.alpha), beta: S.tilt ? S.tilt[0] : null, gamma: S.tilt ? S.tilt[1] : null, compass: S.heading == null ? null : Math.round(S.heading), compass_acc: S.headAcc },
     door_estimate: { lat: d.lat, lon: d.lon, method: d.method, confidence: d.confidence, status: d.status, building_type: d.building_type, frontage: d.info.frontage, out: d.info.out, survey: d.method === "survey" },
-    arrival_chime: guided && G.att.meta.arrival ? G.att.meta.arrival : null });
+    arrival_chime: guided && (d.own || !guided.own) && G.att.meta.arrival ? G.att.meta.arrival : null });
   persist();
   refineStride(d);
-  if (G.active) endAttempt({ outcome: "user_at_door", door_id: d.id, door_name: d.name, same_as_target: guided.id === d.id });
+  if (G.active) endAttempt({ outcome: "user_at_door", door_id: d.own && !guided.own ? null : d.id, door_name: d.own && !guided.own ? "your own door" : d.name, same_as_target: guided.id === d.id });
   // you're at this door: use it to correct the position (firmly if the door was surveyed, gently if it's an estimate)
   const o = d.info.out;
   if (d.method === "survey" || d.confirmed_visits >= 2) { PF.init(d.x + o[0] * 0.8, d.y + o[1] * 0.8, 1.5, "at_door: " + d.name, 6); } else { PF.P.forEach(p => { p.x += gauss() * 3; p.y += gauss() * 3; }); PF.lastGpsUse = 0; logEv("press_unconfirmed_door", d.name); }
@@ -1057,7 +1075,7 @@ function doubleSnd() { beep(1047, 0.05, 0.3, 0, "sine", "double_confirm"); beep(
 function tripleSnd() { [0, 0.09, 0.18].forEach(t => beep(1047, 0.05, 0.3, t, "sine", "triple_confirm")); }
 function noPosition() { askAgain("button"); if (LOC.state !== "ok" && (LOC.state !== "waiting" || locLate())) { say(locWords()); return; } say(GD ? "Finding your position. Try again in a moment." : "Still loading the map. Try again in a moment."); }
 function mainClick() {
-  if (DEV.state === "pick") { const d = DEV.list[DEV.idx]; DEV.state = "idle"; atDoorConfirmed(d); say(`Saved: at ${d.name}.`); return; }
+  if (DEV.state === "pick") { const d = DEV.list[DEV.idx]; DEV.state = "idle"; atDoorConfirmed(d); say(`Saved: at ${d.name}.`); afterGuide(); return; }
   if (DEV.state === "guiding") { spokenUpdate(); return; }
   if (!whereAmI()) askAgain("button");
   say(whereWords2());                                    // not guiding: where you are (the same as pressing twice)
@@ -1101,7 +1119,7 @@ function landmarkNear(me, h) {
 }
 // Shops and places around you in clear view, for where there's no named road.
 function shopsAround(me, h, skip) {
-  const near = doorsList().map(d => ({ name: d.name, x: d.x, y: d.y, d: Math.hypot(d.x - me.x, d.y - me.y) })).filter(s => s.d <= 60 && s.name !== skip).sort((a, b) => a.d - b.d);
+  const near = doorsList().filter(d => !d.own).map(d => ({ name: d.name, x: d.x, y: d.y, d: Math.hypot(d.x - me.x, d.y - me.y) })).filter(s => s.d <= 60 && s.name !== skip).sort((a, b) => a.d - b.d);
   const out = {}, unsure = Math.max(3, me.sd);
   for (const s of near) {
     if (s.d < unsure) { if (!out.at) out.at = s.name; continue; }
@@ -1156,7 +1174,7 @@ function mainDouble() {   // which way am I facing?
   } else say(`Facing ${cardOf(S.heading)}.`);
 }
 function mainHold() {
-  if (DEV.state === "guiding") { endAttempt({ outcome: "stopped" }); DEV.state = "idle"; say("Guidance stopped."); return; }
+  if (DEV.state === "guiding") { endAttempt({ outcome: "stopped" }); DEV.state = "idle"; say("Guidance stopped."); afterGuide(); return; }
   if (DEV.state === "pick") { DEV.state = DEV.before || "idle"; say("Cancelled."); return; }
   say("Map."); showMap();
 }
@@ -1203,7 +1221,7 @@ function bindButton(el, name) {
   el.addEventListener("contextmenu", e => e.preventDefault());
 }
 function flashLed() { const l = $("dLed"); if (!l) return; l.classList.add("blink"); setTimeout(() => l.classList.remove("blink"), 120); }
-function mapBtnState() { const b = $("dMapBtn"); if (b) b.hidden = !!(G.active || DEV.state === "pick"); }   // no map while guiding (device emulation)
+function mapBtnState() { const b = $("dMapBtn"); if (b) b.hidden = !!(G.active || DEV.state === "pick" || leaving); }   // no map while guiding (device emulation)
 setInterval(() => { const l = $("dLed"); if (!l) return; l.className = "led " + (G.active ? (PF.ready() ? "guiding" : "finding") : DEV.state === "pick" ? "pick" : ""); mapBtnState(); }, 300);
 
 // ================================================================ screens
@@ -1227,7 +1245,7 @@ function voPress(what, f) { if (voWait) return; beginNow(); clickSnd(); flashLed
 // a button that disappears once pressed: wait for the app to finish speaking, then change the buttons and move VoiceOver
 function voThen(id) {
   const t0 = Date.now(); clearInterval(voWait);
-  voWait = setInterval(() => { const t = Date.now() - t0; if (t < 300 || SPEAKING && t < 4000) return;
+  voWait = setInterval(() => { if (leaving) return; const t = Date.now() - t0; if (t < 300 || SPEAKING && t < 4000) return;
     clearInterval(voWait); voWait = null; voDraw(); if ($("devScreen").classList.contains("on")) $(id).focus({ preventScroll: true }); }, 100);
 }
 $("voDoor").onclick = () => voPress("where_is_door", () => { if (G.active) spokenUpdate(); });
@@ -1302,39 +1320,37 @@ function llWhere(a, lat, lon) { const b = bearing(0, 0, (lon - a.lon) * 111320 *
   return S.heading == null || !compassLive() ? "to the " + cardOf(b) : sideWords(norm180(b - S.heading)); }
 function distWords(m) { return m < 1000 ? `${Math.round(m)} metres` : `${(m / 1000).toFixed(1)} kilometres`; }
 function pinMeta(f) { const me = myLL(); if (!me) return ""; const [lon, lat] = f.geometry.coordinates; return `${distWords(llDist(me, lat, lon))}, ${llWhere(me, lat, lon)}`; }
-function pinLabel(f) { const m = pinMeta(f); return m ? `${f.properties.name}, ${m}` : f.properties.name; }
-function drawPins() {
-  features.forEach(f => {
-    const p = f.properties, el = document.createElement("div");
-    // The pins are for looking at. VoiceOver uses the door list instead (nearest first, wherever the map is).
-    el.className = "pin"; el.setAttribute("aria-hidden", "true"); el.innerHTML = "<span></span>";
-    el.addEventListener("click", ev => { ev.stopPropagation(); openCard(f, false); });
-    const m = new maplibregl.Marker({ element: el }).setLngLat(f.geometry.coordinates).addTo(map);
-    pins[p.id] = { m, f, el };
-  });
-  refreshPins(true);
+function pinLabel(f) { const m = pinMeta(f), n = f.properties.name + (f.properties.own ? ", your door" : ""); return m ? `${n}, ${m}` : n; }
+function drawPin(f) {
+  const p = f.properties, el = document.createElement("div");
+  // The pins are for looking at. VoiceOver uses the door list instead (nearest first, wherever the map is).
+  el.className = p.own ? "pin own" : "pin"; el.setAttribute("aria-hidden", "true"); el.innerHTML = p.own ? '<svg width="38" height="38" viewBox="0 0 24 24"><path d="M12 1.8l3.1 6.6 7.2.9-5.3 5 1.4 7.1L12 17.9l-6.4 3.5L7 14.3 1.7 9.3l7.2-.9z"/></svg>' : "<span></span>";
+  el.addEventListener("click", ev => { ev.stopPropagation(); openCard(f, false); });
+  const m = new maplibregl.Marker({ element: el }).setLngLat(f.geometry.coordinates).addTo(map);
+  pins[p.id] = { m, f, el };
 }
+function drawPins() { features.forEach(drawPin); refreshPins(true); }
 // ---- the doors panel above the map: search, then the doors near you (device-30). One list for everyone, made of ordinary buttons.
 // Nothing here changes by itself once it is listed: the nearby list only on Refresh, the results only on Search. The one exception is the
 // very first list, which appears under its message when the first position arrives (there is nothing in it to be reading before that).
 const NEAR_M = 200, PAGE = 20, NEAR = { list: null, shown: 0, busy: false, told: false }, FIND = { gen: 0 };
 const doorCount = n => `${n} door${n === 1 ? "" : "s"}`, setText = (el, t) => { if (el.textContent !== t) el.textContent = t; el.hidden = !t; };
 const doorLabel = f => fixUnits(pinLabel(f)), distOf = (me, f) => llDist(me, f.geometry.coordinates[1], f.geometry.coordinates[0]);
-function doorItem(f, label) { const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "door"; b.textContent = label; b.onclick = () => openCard(f, b); li.appendChild(b); return li; }
+function doorItem(f, label) { const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "door"; b.textContent = label; if (f.properties.own) b.dataset.own = f.properties.id; b.onclick = () => openCard(f, b); li.appendChild(b); return li; }
 function refreshPins() {      // called every 2 seconds and when the location changes: messages only, never the lists
   if (!NEAR.list && !NEAR.busy) {
-    if (myLL() && features.length) { nearMake(); if (NEAR.told && findOpen() && document.activeElement !== $("findBox") && !$("instr").classList.contains("open")) tellVO(nearWords()); }
+    if (myLL() && doorsLoaded && features.length) { nearMake(); if (NEAR.told && findOpen() && !ownOpen() && document.activeElement !== $("findBox") && !$("instr").classList.contains("open")) tellVO(nearWords()); }
     else setText($("nearMsg"), nearWords());
   }
   if (sel) { $("cMeta").textContent = pinMeta(sel) || locShort(); if (!selViaSR) guideLabel(); }      // chosen from a list: the Guide button keeps the words it had when VoiceOver landed on it
 }
 function nearWords() {
-  if (NEAR.list) { const n = NEAR.list.length; return !n ? "No doors within 200 metres of you. You can still search the whole town." : `${doorCount(n)} within 200 metres.` + (NEAR.shown < n ? ` Showing the nearest ${NEAR.shown}.` : ""); }
+  if (NEAR.list) { const n = NEAR.list.length; return (DOORS_FAILED.size === Object.keys(AREAS).length ? "Only your own doors could be loaded. Check your connection, then reload the page. " : "") + (!n ? "No doors within 200 metres of you. You can still search the whole town." : `${doorCount(n)} within 200 metres.` + (NEAR.shown < n ? ` Showing the nearest ${NEAR.shown}.` : "")); }
   if (myLL()) return doorsLoaded ? "Could not load the doors. Check your connection, then reload the page." : "Loading the doors.";
   return locWords() + (LOC.state !== "waiting" || locLate() ? " Then press Refresh. You can still search by name." : " The doors near you will be listed here.");
 }
 function nearMake() {         // a new list, from where you are now
-  const me = myLL(); if (!me || !features.length) return false;
+  const me = myLL(); if (!me || !doorsLoaded || !features.length) return false;
   NEAR.list = features.map(f => ({ f, d: distOf(me, f) })).filter(x => x.d <= NEAR_M).sort((a, b) => a.d - b.d).map(x => ({ f: x.f, label: doorLabel(x.f) }));
   NEAR.shown = 0; $("nearList").textContent = ""; nearMore(); $("btnMore").hidden = NEAR.shown >= NEAR.list.length; return true;
 }
@@ -1380,10 +1396,12 @@ function clearFound() { FIND.gen++; setText($("findMsg"), ""); setText($("findCo
 function findFail(words) { setText($("findMsg"), words); $("findBox").focus(); tellVO(words, 800); }      // stay in the box; speak once VoiceOver has read the box
 async function search() {
   clearFound(); const gen = FIND.gen, box = $("findBox"), text = box.value, keys = townKeys(), town = AREAS[keys[0]].name;
-  if (!wordsOf(text).length) return findFail("Type or say the name of a shop or place first.");
+  const mine = features.filter(f => f.properties.own), key = nameKey(text), said = key ? mine.filter(f => nameKey(f.properties.name).includes(key)) : [];      // also finds names not in our alphabet
+  if (!wordsOf(text).length && !said.length) return findFail("Type or say the name of a shop or place first.");
   if (!doorsLoaded) return findFail("Still loading the doors. Try again in a moment.");
-  if (keys.some(k => DOORS_FAILED.has(k))) return findFail(`Could not load the doors for ${town}. Check your connection, then reload the page.`);
-  let hit = findDoors(text, features.filter(f => keys.includes(DOOR_AREA[f.properties.id])));
+  if (keys.some(k => DOORS_FAILED.has(k)) && !said.length) return findFail(`Could not load the doors for ${town}. Check your connection, then reload the page.`);
+  let hit = findDoors(text, features.filter(f => f.properties.own ? wordsOf(f.properties.name).length : keys.includes(DOOR_AREA[f.properties.id])));
+  hit = hit.concat(said.filter(f => !hit.includes(f)));
   if (!hit.length) return findFail(`No doors found in ${town} for ${text.trim()}. Check the spelling, or try a shorter name.`);
   box.blur(); await compassSettled(); if (gen !== FIND.gen) return;
   const me = myLL(), byName = (a, b) => a.properties.name.localeCompare(b.properties.name);
@@ -1395,17 +1413,160 @@ async function search() {
 // ---- the magnifying glass opens the doors page over the map. VoiceOver is moved first, and only then is the map behind it switched off
 const findOpen = () => $("doors").classList.contains("open");
 $("btnSearch").onclick = async () => {
-  $("doors").classList.add("open"); $("doors").scrollTop = 0; $("findTitle").focus({ preventScroll: true });
+  setText($("ownMsg"), ""); $("doors").classList.add("open"); $("doors").scrollTop = 0; $("findTitle").focus({ preventScroll: true });
   setTimeout(() => { if (findOpen()) $("mapWrap").inert = true; }, 400);
   if (NEAR.busy) return; NEAR.busy = true;                          // a new list each time the page is opened; after that, only on Refresh
   NEAR.list = null; $("nearList").textContent = ""; $("nearList").hidden = $("btnMore").hidden = true; setText($("nearMsg"), myLL() ? "Listing the doors near you." : nearWords());
   try { await compassSettled(); } finally { NEAR.busy = false; }
-  refreshPins(); if (findOpen() && !$("doors").contains(document.activeElement) && !$("card").classList.contains("open") && !$("mapScreen").inert) $("findTitle").focus({ preventScroll: true });      // the iPhone's motion question may have taken VoiceOver away
+  refreshPins(); if (findOpen() && !$("doors").contains(document.activeElement) && !$("card").classList.contains("open") && !$("mapScreen").inert && !ownOpen()) $("findTitle").focus({ preventScroll: true });      // the iPhone's motion question may have taken VoiceOver away
 };
 function findHide() { $("mapWrap").inert = false; $("doors").classList.remove("open"); }
 function findClose() { closeCard(); $("mapWrap").inert = false; $("btnSearch").focus({ preventScroll: true }); findHide(); }
 $("findBack").onclick = $("findBack2").onclick = findClose;
-document.addEventListener("keydown", e => { if (e.key === "Escape" && findOpen() && !$("mapScreen").inert) findClose(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && findOpen() && !ownOpen() && !$("mapScreen").inert) findClose(); });
+
+// ================================================================ your own doors (device-32)
+// Added by standing at the door while the phone's own GPS readings are averaged. Kept in this browser's storage on this phone, and sent nowhere.
+const OWN_KEY = "waychain-own-doors-v1", OWN_TOLD = "waychain-own-told", ADD = { gen: 0, on: false, fixes: [], tries: 0, cancel: null }, GOOD_M = 20, WORST_M = 100, MEASURE_MS = 15000;
+const ownOpen = () => $("own").classList.contains("open"), ownNap = ms => new Promise(ok => setTimeout(ok, ms));
+const nameKey = s => s.normalize("NFKC").toLowerCase().replace(/['\u2018\u2019`]/g, "").replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
+const nameTidy = s => s.replace(/\s+/g, " ").trim().replace(/[.,]+$/, "").trim();      // dictation likes to end with a full stop
+function ownRead() { const raw = localStorage.getItem(OWN_KEY); if (!raw) return []; try { const a = JSON.parse(raw); return a.filter(d => d && d.id && d.name && isFinite(d.lat) && isFinite(d.lon)); } catch (e) { try { localStorage.setItem(OWN_KEY + "-damaged", raw); } catch (e2) {} return []; } }
+function ownWrite(list) { try { localStorage.setItem(OWN_KEY, JSON.stringify(list)); } catch (e) { return false; } ownSync(); return true; }
+// make the map and lists match what is stored. Doors keep their place in a list that is already on the page
+function ownSync() {
+  const list = ownRead(), have = new Map(features.filter(f => f.properties.own).map(f => [f.properties.id, f])), me = myLL(); list.forEach(d => OWN_NAMES.add(d.name));
+  if (doorsLoaded) {
+    list.forEach(d => { const f = have.get(d.id); have.delete(d.id);
+      if (!f) { const n = { type: "Feature", properties: { id: d.id, name: d.name, own: true }, geometry: { type: "Point", coordinates: [d.lon, d.lat] } }; features.push(n); drawPin(n); return; }
+      const was = JSON.stringify([f.properties.name, f.geometry.coordinates]); f.properties.name = d.name; f.geometry.coordinates = [d.lon, d.lat]; pins[d.id].m.setLngLat([d.lon, d.lat]);
+      if (was !== JSON.stringify([d.name, [d.lon, d.lat]])) { if (NEAR.list) NEAR.list.forEach(x => { if (x.f === f) x.label = doorLabel(f); }); ownButtons(d.id).forEach(b => { b.textContent = doorLabel(f); }); } });
+    have.forEach((f, id) => { if (sel === f) closeCard(); features.splice(features.indexOf(f), 1); pins[id].m.remove(); delete pins[id];      // deleted
+      if (NEAR.list) { const k = NEAR.list.findIndex(x => x.f === f); if (k >= 0) { NEAR.list.splice(k, 1); if (k < NEAR.shown) NEAR.shown--; } }
+      ownButtons(id).forEach(b => b.parentElement.remove()); if (NEAR.list) { setText($("nearMsg"), nearWords()); $("nearList").hidden = !NEAR.shown; $("btnMore").hidden = NEAR.shown >= NEAR.list.length; }
+      const n = $("findList").children.length; if (!$("findList").hidden) { if (n) setText($("findCount"), `${doorCount(n)} found`); else clearFound(); } });
+  }
+  const L = $("ownList"); L.textContent = ""; L.hidden = !list.length; $("ownNone").hidden = !!list.length;
+  list.sort((a, b) => a.name.localeCompare(b.name)).forEach(d => { const li = document.createElement("li"), t = document.createElement("h3"), row = document.createElement("div"); t.textContent = d.name; row.className = "row";
+    row.append(ownBtn("Rename " + d.name, e => ownRename(d.id, e.currentTarget)), ownBtn("Update position of " + d.name, e => ownMeasure(d.id, e.currentTarget)), ownBtn("Delete " + d.name, e => ownDelete(d.id, e.currentTarget))); li.append(t, row); L.appendChild(li); });
+}
+const ownButtons = id => [...document.querySelectorAll("#nearList button, #findList button")].filter(b => b.dataset.own === id);
+function ownBtn(label, fn, main) { const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (main) b.className = "main"; b.onclick = fn; return b; }
+function ownP(text) { const p = document.createElement("p"); p.textContent = text; return p; }
+function ownRow(...b) { const r = document.createElement("div"); r.className = "row"; r.append(...b); return r; }
+// one step of the page. The new step is added and VoiceOver moved to it before the old step is taken away
+function ownStep(title, parts, focusOn) {
+  const box = $("own"), old = [...box.children], d = document.createElement("div"), t = document.createElement("h1"); t.textContent = title; t.tabIndex = -1; d.append(t, ...parts); box.append(d);
+  if (!ownOpen()) { box.classList.add("open"); setTimeout(() => { if (ownOpen()) $("mapWrap").inert = $("doors").inert = true; }, 400); }
+  tellVO.n = (tellVO.n || 0) + 1; $("gLive").textContent = "";      // an earlier message must not be left behind
+  (focusOn || t).focus({ preventScroll: true }); old.forEach(x => x.remove()); box.scrollTop = 0;
+}
+function ownClose(to, words) {      // back to the page underneath, on the thing given
+  ADD.gen++; ADD.on = S.adding = false; ADD.fixes = []; ADD.cancel = null; $("doors").inert = false; $("mapWrap").inert = findOpen(); if (!to || !to.isConnected) to = findOpen() ? $("ownMsg").hidden ? $("findTitle") : $("ownMsg") : $("btnAdd");
+  to.focus(); $("own").classList.remove("open"); $("own").textContent = ""; if (words) tellVO(words, 800);
+}
+$("btnAdd").onclick = e => { ADD.tries = 0; ownMeasure(null, e.currentTarget); };
+document.addEventListener("keydown", e => { if (e.key === "Escape" && ownOpen() && ADD.cancel) ADD.cancel(); });
+// ---- measuring: every reading the phone's GPS gives for about 15 seconds. Waychain's own estimate of where you are is not used
+function ownFix(p) {
+  if (!ADD.on) return; const c = p.coords, t = p.timestamp; if (t > 1.5e12 && t < ADD.t0 - 3000) return;      // a reading from before you stood here
+  if (!isFinite(c.accuracy) || ADD.fixes.some(f => f.t === t && f.lat === c.latitude && f.lon === c.longitude)) return;
+  ADD.fixes.push({ t, lat: c.latitude, lon: c.longitude, acc: c.accuracy });
+}
+function ownAverage(F) {      // good readings only, if there are any; one far from the rest is left out; the more exact ones count for more
+  const good = F.filter(f => f.acc <= GOOD_M), U = good.length ? good : F.filter(f => f.acc <= WORST_M); if (!U.length) return null;
+  const mid = (A, k) => { const v = A.map(f => f[k]).sort((a, b) => a - b); return v[v.length >> 1]; }, m = { lat: mid(U, "lat"), lon: mid(U, "lon") };
+  let K = U.filter(f => llDist(m, f.lat, f.lon) <= Math.max(15, 2 * mid(U, "acc"))); if (!K.length) K = U;
+  let w = 0, lat = 0, lon = 0; K.forEach(f => { const q = 1 / Math.max(3, f.acc) ** 2; w += q; lat += q * f.lat; lon += q * f.lon; }); lat /= w; lon /= w;
+  // GPS errors last for minutes, so averaging does not make the claim any better than one reading's; readings that disagree make it worse
+  const acc = Math.max(mid(K, "acc"), Math.sqrt(K.reduce((s, f) => s + llDist({ lat, lon }, f.lat, f.lon) ** 2, 0) / K.length));
+  return { lat, lon, acc, n: K.length, poor: acc > GOOD_M };
+}
+const ownMetres = m => { const n = Math.max(1, Math.ceil(m - 0.05)); return `${n.toLocaleString("en-GB")} metre${n === 1 ? "" : "s"}`; };
+const ownById = id => ownRead().find(d => d.id === id);
+async function ownMeasure(id, back) {
+  const gen = ++ADD.gen, door = id && ownById(id); if (id && !door) { ownSync(); return; }
+  ADD.back = back = back || ADD.back; ADD.on = false; ADD.fixes = []; S.adding = true;
+  const stop = () => ownClose(back, door ? `Cancelled. ${door.name} has not changed.` : "Cancelled. Nothing was saved."); ADD.cancel = stop;
+  const wrong = (title, text) => { if (gen !== ADD.gen) return; ADD.gen++; ADD.on = false; clearInterval(ADD.timer); ownStep(title, [ownP(text), ownRow(ownBtn("Try again", () => { ADD.tries++; ownMeasure(id); }, true), ownBtn("Cancel", stop))]); };
+  const blocked = () => { locState("blocked"); wrong(door ? "Location is off, so this door can't be measured." : "Location is off, so a door can't be added.", locWords().replace(/^Location is off[^.]*\. /, "")); };
+  if (S.starting && !S.started) { await Promise.race([S.starting, ownNap(150)]); if (gen !== ADD.gen) return;      // the iPhone's motion question comes first
+    if (!S.started) { ownStep(door ? `Update position of ${door.name}` : "Add a door", [ownP("Getting ready."), ownRow(ownBtn("Cancel", stop))]); await Promise.race([S.starting, ownNap(15000)]); if (gen !== ADD.gen) return; } }
+  if (!("geolocation" in navigator)) return blocked();
+  if (LOC.state === "blocked" && ADD.tries > 1) { persist(); location.reload(); return; }      // Safari may need this before it will ask again
+  const bar = document.createElement("div"); bar.className = "bar"; bar.setAttribute("aria-hidden", "true"); bar.append(document.createElement("span"));
+  ownStep("Started. Stand still at the door for about 15 seconds.", [bar, ownP(door ? `Measuring the new position of ${door.name}.` : "Waychain is measuring where you are standing."), ownRow(ownBtn("Cancel", stop))]);
+  ADD.t0 = Date.now(); ADD.on = true; ADD.left = false; askAgain("adding a door");
+  const ask = () => { if (gen !== ADD.gen) return; navigator.geolocation.getCurrentPosition(p => { if (gen !== ADD.gen) return; ownFix(p); setTimeout(ask, 1000); }, e => { if (gen !== ADD.gen) return; if (e.code === 1) blocked(); else setTimeout(ask, 1000); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }); };
+  ask(); clearInterval(ADD.timer); const timer = ADD.timer = setInterval(() => {
+    if (gen !== ADD.gen) { clearInterval(timer); return; } if (document.hidden) { ADD.left = true; return; }
+    if (ADD.left) return wrong("Stopped, because you left the page.", "Nothing was saved. Stand at the door and try again.");
+    const t = Date.now() - ADD.t0; if (t < MEASURE_MS || ADD.fixes.length < 3 && t < 2 * MEASURE_MS) return;
+    const F = ADD.fixes, r = ownAverage(F);
+    if (!F.length) return wrong("Finished, but no GPS reading arrived.", LOC.state === "ok" ? "Try again in a moment. It works best outdoors, away from tall buildings." : locWords());
+    if (!r) return wrong(`Finished, but GPS is too poor here to save a door. It is only accurate to about ${ownMetres(Math.min(...F.map(f => f.acc)))}.`, "Wait a minute and try again. If it stays this poor, check that Precise Location is turned on for Safari Websites, in your phone's location settings.");
+    clearInterval(timer); ADD.gen++; ADD.on = false;
+    ownStep(r.poor ? `Finished, but GPS is poor here. Only accurate to about ${ownMetres(r.acc)}.` : `Finished. Accurate to about ${ownMetres(r.acc)}.`,
+      [...(r.poor ? [ownP("If you save this, Waychain could guide you to the wrong place. Waiting a minute and trying again may help.")] : []), ...(door ? [ownP(`${door.name} keeps its old position unless you press Save.`)] : []),
+       ownRow(ownBtn("Save", () => door ? ownMoved(id, r, back) : ownName("Name this door", "Name for this door", "", "Save door", stop, name => ownAdd(name, r)), true), ownBtn("Try again", () => ownMeasure(id)), ownBtn("Cancel", stop))]);
+  }, 200);
+}
+// ---- the name: typed or dictated. Nothing is saved without one, or with one already used
+const SAVE_FAILED = "Could not save. This website's storage on your phone may be full or turned off.";
+function ownName(title, label, value, saveWords, stop, done, exceptId) {
+  const form = document.createElement("form"), l = document.createElement("label"), box = document.createElement("input"), msg = ownP(""), ok = ownBtn(saveWords, null, true); msg.hidden = true; ok.type = "submit";
+  l.htmlFor = box.id = "ownBox"; l.textContent = label; box.type = "text"; box.maxLength = 60; box.autocomplete = "off"; box.enterKeyHint = "done"; box.setAttribute("autocapitalize", "words"); box.value = value; form.noValidate = true; ADD.cancel = stop;
+  const fail = words => { setText(msg, words); box.focus(); tellVO(words, 800); };
+  form.onsubmit = e => { e.preventDefault(); const name = nameTidy(box.value), k = nameKey(name); setText(msg, "");
+    if (!k) return fail("Type or say a name for this door first."); const same = ownRead().find(d => d.id !== exceptId && nameKey(d.name) === k); if (same) return fail(`You already have a door called ${same.name}. Choose a different name.`);
+    if (!done(name)) fail(SAVE_FAILED); };
+  form.append(l, box, msg, ownRow(ok, ownBtn("Cancel", stop))); ownStep(title, [form], box); if (value) box.select();
+}
+const ownRound = v => +v.toFixed(7);
+// exports leave out what was recorded near a door. The circle's middle is moved a random way, so the gap doesn't point to the door
+function ownMask(r) { const a = Math.random() * 2 * Math.PI, m = Math.sqrt(Math.random()) * 60; return [+(r.lat + m * Math.cos(a) / 110540).toFixed(5), +(r.lon + m * Math.sin(a) / (111320 * Math.cos(rad(r.lat)))).toFixed(5)]; }
+function ownAdd(name, r) {
+  const now = new Date().toISOString(); if (!ownWrite(ownRead().concat({ id: "own-" + Date.now(), name, lat: ownRound(r.lat), lon: ownRound(r.lon), acc: +r.acc.toFixed(1), readings: r.n, saved: now, mask: ownMask(r) }))) return false;
+  let told = true; try { told = !!localStorage.getItem(OWN_TOLD); localStorage.setItem(OWN_TOLD, "1"); } catch (e) {}
+  try { if (navigator.storage && navigator.storage.persist && !/Firefox/.test(navigator.userAgent)) navigator.storage.persist().catch(() => {}); } catch (e) {}      // asks the browser not to clear it when space runs short
+  const back = () => ownClose($("btnAdd")); ownStep(`Saved: ${name}`, [...(told ? [] : [ownP("Your doors are stored only on this phone. They could be lost if you clear Safari's data.")]), ownRow(ownBtn("Back to map", back, true))]); ADD.cancel = back; return true;
+}
+function ownDone(words) { setText($("ownMsg"), words); ownClose($("ownMsg")); }      // back on the doors page: landing on the message says it, once
+async function ownMoved(id, r) {
+  const list = ownRead(), d = list.find(x => x.id === id); if (!d) return ownClose(null); await ownForget(d);
+  Object.assign(d, { lat: ownRound(r.lat), lon: ownRound(r.lon), acc: +r.acc.toFixed(1), readings: r.n, updated: new Date().toISOString(), mask: ownMask(r) });
+  if (ownWrite(list)) ownDone(`Position updated: ${d.name}. Accurate to about ${ownMetres(r.acc)}.`); else ownStep(SAVE_FAILED, [ownP(`${d.name} keeps its old position.`), ownRow(ownBtn("Close", () => ownClose(null)))]);
+}
+function ownRename(id, back) { const d = ownById(id); if (!d) return ownSync(); const stop = () => ownClose(back, `Cancelled. ${d.name} has not changed.`);
+  ownName(`Rename ${d.name}`, `New name for ${d.name}`, d.name, "Save name", stop, name => { const list = ownRead(), x = list.find(y => y.id === id); if (!x) return false; x.name = name; if (!ownWrite(list)) return false; ownDone(`Renamed: ${d.name} is now ${name}.`); return true; }, id); }
+function ownDelete(id, back) { const d = ownById(id); if (!d) return ownSync(); const walks = OWN_WALKS.filter(w => w.door ? w.door.id === id : (w.at_door || []).some(s => s.door_id === id)); ADD.cancel = () => ownClose(back, `${d.name} was not deleted.`);
+  ownStep(`Delete ${d.name}?`, [ownP(`This can't be undone.` + (walks.length ? " Recordings of walks to it on this phone will be deleted too." : "")), ownRow(ownBtn(`Delete ${d.name}`, async () => { await ownForget(d);
+    if (!ownWrite(ownRead().filter(x => x.id !== id))) return ownStep(SAVE_FAILED, [ownRow(ownBtn("Close", () => ownClose(null)))]);
+    OWN_WALKS = OWN_WALKS.filter(w => !walks.includes(w)); ownStore(s => walks.forEach(w => s.delete(w.id))); ownDone(`Deleted: ${d.name}.`); }), ownBtn(`Keep ${d.name}`, ADD.cancel, true))]); }
+// ---- guiding to one works in any town: with the map data of the nearest town we have, or else with an empty map, straight to the door
+function ownGuide(f) { const [lon, lat] = f.geometry.coordinates, k = Object.keys(AREAS).sort((a, b) => areaDist(a, lat, lon) - areaDist(b, lat, lon))[0]; if (areaDist(k, lat, lon) < 15000) return loadGuide(k);
+  const la = Math.round(lat * 10) / 10, lo = Math.round(lon * 10) / 10; if (GUIDE_AREA === "elsewhere" && O.lat === la && O.lon === lo) return Promise.resolve();      // rounded, so the recordings don't give the door away
+  guideLoading = null; if (GD) { PF.P = null; logEv("area_switch", "elsewhere"); }
+  GD = { origin: { lat: la, lon: lo, kx: 111320 * Math.cos(rad(la)), ky: 110540 }, buildings: [], streets: [], junctions: [], landmarks: [], doors: {} }; O = GD.origin; grid = new Map(); segGrid = null; CORNERS = null; NW = null; GUIDE_AREA = "elsewhere";
+  if (S.gps && Date.now() - S.gps.t < 120000) PF.gps(S.gps); return Promise.resolve(); }
+// ---- exports. Without the tick in Settings: no own doors, no walks to them, and nothing recorded near them
+function ownSpans(log, masks) {      // the times when GPS was near one of the user's own doors, out to the readings on either side
+  const g = log && log.gps || [], out = [], near = p => masks.some(m => llDist({ lat: p[1], lon: p[2] }, m[0], m[1]) < 120 + Math.min(p[3] || 0, 50));
+  g.forEach((p, i) => { if (!near(p)) return; const a = i ? g[i - 1][0] : 0, b = i + 1 < g.length ? g[i + 1][0] : 9e15, z = out[out.length - 1]; if (z && a <= z[1]) z[1] = b; else out.push([a, b]); }); return out;
+}
+const ownLogs = s => [s.free, ...(s.attempts || []).map(a => a.log), s.live_attempt && s.live_attempt.log].filter(Boolean);
+async function ownForget(d) {      // before a door is moved or deleted: remember when recordings were made near it, not where it was
+  await idbReady; const m = d.mask || [d.lat, d.lon]; ALL.forEach(s => { if (ownTimes(s, [m])) idbPut(s); }); OWN_LEFT.push(m); }      // you may still be standing there: persist() goes on marking the time until the page is closed
+function ownTimes(s, masks) { let n = 0; const now = Date.now(); s.private_times = s.private_times || []; ownLogs(s).forEach(L => ownSpans(L, masks).forEach(([a, b]) => { n++; b = Math.min(b, now); const old = s.private_times.find(q => q[0] === a); if (old) old[1] = Math.max(old[1], b); else s.private_times.push([a, b]); }));
+  if (!s.private_times.length) delete s.private_times; return n; }
+function ownStrip(s, masks) {
+  if (!masks.length && !s.private_times) return s; const cut = log => { if (!log) return log; const T = ownSpans(log, masks).concat(s.private_times || []); if (!T.length) return log; const o = {};
+    Object.keys(log).forEach(k => { o[k] = Array.isArray(log[k]) ? log[k].filter(v => { const t = Array.isArray(v) ? v[0] : v; return !T.some(q => t > q[0] && t < q[1]); }) : log[k]; }); return o; };
+  const att = a => { const o = Object.assign({}, a, { log: cut(a.log) }), g = a.start && a.start.gps, t = Date.parse(a.started); if (g && (ownSpans({ gps: [[t, g.lat, g.lon, g.acc]] }, masks).length || (s.private_times || []).some(q => t > q[0] && t < q[1]))) o.start = Object.assign({}, a.start, { gps: null, est: null }); return o; };
+  const o = Object.assign({}, s, { free: cut(s.free), attempts: (s.attempts || []).map(att) }); if (s.live_attempt) o.live_attempt = att(s.live_attempt); delete o.private_times; return o;
+}
+const ownAny = () => ownRead().length || OWN_WALKS.length || ALL.some(s => s.private_times);
+window.addEventListener("storage", e => { if (e.key === OWN_KEY && !ownOpen()) ownSync(); });      // changed in another tab
 $("findForm").onsubmit = e => { e.preventDefault(); search(); };
 $("btnClear").onclick = () => { clearFound(); $("findBox").value = ""; $("findBox").focus(); tellVO("Search cleared.", 800); };
 // first press asks again; if that is refused too, the next press reloads the page, because Safari may need that before it will ask
@@ -1430,8 +1591,13 @@ setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); re
 // "My location": bring the map back to you. If you aren't found yet, it goes there as soon as you are.
 $("btnLocate").onclick = () => { const me = myLL(); if (!me) { centred = false; askAgain("my location"); locTell(); return; }
   tellVO("The map now shows where you are."); centred = true; drawMe(); map.flyTo({ center: [me.lon, me.lat], zoom: Math.max(map.getZoom(), 17), duration: 800 }); };
-// "Waychain": the device without guiding. NEXT, BACK and MAIN choose from the doors near you.
-$("btnDevice").onclick = () => { startSensors(); askAgain("waychain"); const k = areaHere(); if (k) loadGuide(k).catch(() => toast("Could not load the map data. Check your connection and try again.")); DEV.state = "idle"; showDevice(); };
+// "Where am I?": spoken by the app's own voice, the same words as on the Waychain page
+$("btnWhere").onclick = async () => { startSensors(); if (!whereAmI()) askAgain("where am i"); const n = btnWhereN = btnWhereN + 1; await compassSettled(); for (let i = 0; i < 10 && S.heading == null; i++) await ownNap(100); const k = areaHere(); if (k) await loadGuide(k).catch(() => {});
+  if (n === btnWhereN && !$("devScreen").classList.contains("on")) say(whereWords2()); };
+let btnWhereN = 0, leaving = null;
+function afterGuide() { const t0 = Date.now(), least = prefs.speech === "voiceover" ? 2500 : 300; clearInterval(leaving);
+  leaving = setInterval(() => { const t = Date.now() - t0; if (t < least || SPEAKING && t < 6000) return; clearInterval(leaving); leaving = null; clearInterval(voWait); voWait = null;
+    if ($("devScreen").classList.contains("on") && !G.active && !pendingStart) showMap(); }, 100); }
 let selViaSR = false, selBtn = null;      // chosen from a list (search or nearby), and its button
 function guideLabel() { if (sel) $("cGuide").setAttribute("aria-label", `Guide to ${sel.properties.name}` + (pinMeta(sel) ? `, ${pinMeta(sel)}` : "") + ". Double-tap to start."); }
 function openCard(f, viaSR) {
@@ -1457,7 +1623,7 @@ $("cGuide").onclick = () => {
   startSensors();                                         // must be first in the tap (iPhone permission pop-up)
   if (!sel) return; const f = sel, vo = selViaSR || prefs.speech === "voiceover";
   const area = Object.keys(AREAS).find(k => DOOR_AREA[f.properties.id] === k) || AREA;
-  loadGuide(area).then(() => {
+  (f.properties.own ? ownGuide(f) : loadGuide(area)).then(() => {
     const d = doorsList().find(x => x.id === f.properties.id); if (!d) { toast("No guidance data for this door"); return; }
     DEV.state = "guiding"; showDevice();
     if (!vo) { startGuide(d); return; }
@@ -1469,7 +1635,7 @@ $("cGuide").onclick = () => {
 function sessStat() { const a = loadAll(); const n = a.sessions.reduce((s, x) => s + x.attempts.length, 0), m = a.sessions.reduce((s, x) => s + x.at_door.length, 0);
   $("sStat").textContent = `Version: ${BUILD}. On this phone: ${a.sessions.length} sessions, ${n} guided walks, ${m} "at the door" confirmations. About ${Math.round(JSON.stringify(a).length / 1024)} KB.`; }
 function speechLabel() { $("sSpeech").textContent = prefs.speech === "voiceover" ? "Spoken by: VoiceOver (tap to use the app's own voice)" : "Spoken by: the app's own voice (tap if you use VoiceOver)"; }
-$("btnSettings").onclick = () => { persist(); sessStat(); speechLabel(); $("settings").classList.add("open"); setTimeout(() => $("sClose").focus(), 50); };
+$("btnSettings").onclick = () => { persist(); $("sOwn").checked = false; $("sOwnRow").hidden = !ownAny(); sessStat(); speechLabel(); $("settings").classList.add("open"); setTimeout(() => $("sClose").focus(), 50); };
 $("sClose").onclick = () => { $("settings").classList.remove("open"); $("btnSettings").focus(); };
 // ---- button key on the device screen (seen and read by VoiceOver; the device behind it is hidden while open)
 // Instructions page: opens over the map, focus goes to its heading, and back to the link on closing
@@ -1484,18 +1650,23 @@ $("dKey").addEventListener("click", e => { if (e.target === $("dKey")) closeKey(
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dKey").classList.contains("open")) closeKey(); });
 $("sSpeech").onclick = () => { prefs.speech = prefs.speech === "voiceover" ? "app" : "voiceover"; savePrefs(); speechLabel(); say("Speech will now come from " + (prefs.speech === "voiceover" ? "VoiceOver." : "the app's own voice.")); };
 const exName = () => `waychain-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
-const exText = () => { persist(); return JSON.stringify(Object.assign({ exported_at: new Date().toISOString(), build: BUILD, private: "contains location data - do not publish" }, loadAll())); };
-function download() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([exText()], { type: "application/json" })); a.download = exName(); document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000); }
-$("sExport").onclick = $("dExport").onclick = async () => {
-  const file = new File([exText()], exName(), { type: "application/json" });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waychain sessions" }); } catch (e) {} } else download();
-};
-$("sClear").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone.")) return;
+const exText = own => { persist(); const doors = ownRead(), top = { exported_at: new Date().toISOString(), build: BUILD, private: "contains location data - do not publish" };
+  if (!ownAny()) return JSON.stringify(Object.assign(top, loadAll()));
+  if (own) return JSON.stringify(Object.assign(top, loadAll(), { own_doors: doors, own_door_walks: OWN_WALKS }));
+  return JSON.stringify(Object.assign(top, { own_doors: "left out", sessions: ALL.map(s => ownStrip(s, doors.map(d => d.mask || [d.lat, d.lon]))) })); };
+function download(text) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "application/json" })); a.download = exName(); document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000); }
+$("sExport").onclick = () => exportNow($("sOwn").checked && !$("sOwnRow").hidden); $("dExport").onclick = () => exportNow(false);      // the box counts for this page of Settings only
+async function exportNow(own) {
+  const text = exText(own), file = new File([text], exName(), { type: "application/json" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waychain sessions" }); } catch (e) {} } else download(text);
+}
+$("sClear").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone." + (ownRead().length ? " Your own doors are kept." : ""))) return;
+  OWN_WALKS = []; ownStore(s => s.clear());
   ALL = []; if (DB) DB.transaction("sessions", "readwrite").objectStore("sessions").clear(); SES = null; newSession(); sessStat(); };
 
 // Export button on the device: shown once guiding has stopped and something was recorded
 function exportBtnState() { const has = SES && ((SES.attempts || []).length || (SES.at_door || []).length);
-  $("dExport").hidden = !(has && !G.active && DEV.state !== "pick"); }
+  $("dExport").hidden = !(has && !G.active && DEV.state !== "pick" && !leaving); }
 setInterval(exportBtnState, 500);
 // Guidance data follows where you are: the first GPS fix loads the other area's data if you are clearly there.
 // Moving the map changes nothing (both areas' doors are always on it).
@@ -1509,7 +1680,8 @@ setInterval(() => { if (areaChecked || !S.gps || G.active || pendingStart) retur
 const DOOR_AREA = {}, DOORS_FAILED = new Set(); let doorsLoaded = false;
 Promise.all(Object.keys(AREAS).map(k => getJson(AREAS[k].doors).then(fc =>
   fc.features.filter(f => (f.properties.version || "v2") === "v2").map(f => { DOOR_AREA[f.properties.id] = k; return f; })).catch(() => { DOORS_FAILED.add(k); return []; })))
-  .then(lists => { features = [].concat(...lists); doorsLoaded = true; if (!features.length) toast("Could not load the door estimates"); drawPins(); });
+  .then(lists => { features = [].concat(...lists); doorsLoaded = true; if (!features.length) toast("Could not load the door estimates"); drawPins(); ownSync(); });
+ownSync();
 
 window.Waychain = { PF, S, G: () => G, DEV, pitchFor, tickGap, get SPEAKING() { return SPEAKING; }, doorsList, nearest, findDoors, startGuide, onStep, onGps, ll2xy, xy2ll, prefs, idbReady, loadAll, persist,
   strideNow, pullTo, atDoorConfirmed, planRoute, stageGoalFor, inBuilding, cellAt, get NW() { return NW; }, _testStopLoop: () => { clearInterval(loop); loop = null; }, _testAudio: () => AC, map, get GD() { return GD; }, mainClick, mainDouble, mainHold, move, atDoorStart, P, pressDown, pressUp, CORNER_LOG };
