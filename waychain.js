@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-30";
+const BUILD = "device-31";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -760,7 +760,7 @@ function afterPermission() {
   logEv("permissions", JSON.stringify(S.perm));
 }
 // VoiceOver users hear the page instructions first (hidden for everyone else)
-setTimeout(() => { const h = $("findTitle"); if (h) h.focus({ preventScroll: true }); }, 300);
+setTimeout(() => { const h = $("mapTitle"); if (h) h.focus({ preventScroll: true }); }, 300);
 // first tap anywhere unlocks sound and asks for compass and motion
 document.addEventListener("click", function firstTap() { document.removeEventListener("click", firstTap, true); startSensors(); }, true);
 async function keepAwake() { try { if ("wakeLock" in navigator && !(S.wake && !S.wake.released)) S.wake = await navigator.wakeLock.request("screen"); } catch (e) {} }
@@ -1244,7 +1244,7 @@ function closeHelp() { $("devScreen").inert = false; $($("voHelp").hidden ? "voT
 $("dHelpClose").onclick = $("dHelpTop").onclick = closeHelp;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dHelp").classList.contains("open")) closeHelp(); });
 setInterval(() => { if ($("devScreen").classList.contains("on")) voDraw(); }, 300);
-function showMap() { if (pendingStart) { clearTimeout(pendingStart.h); pendingStart = null; } $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); setTimeout(() => { $("flow").scrollTop = $("doors").scrollTop = 0; $("findTitle").focus({ preventScroll: true }); }, 50); }
+function showMap() { if (pendingStart) { clearTimeout(pendingStart.h); pendingStart = null; } $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); findHide(); setTimeout(() => $("mapTitle").focus({ preventScroll: true }), 50); }
 bindButton($("dMain"), "MAIN"); bindButton($("dNext"), "NEXT"); bindButton($("dBack"), "BACK");
 
 // ---- map: vector map (sharp at every zoom, rotates with two fingers). OpenStreetMap data via OpenFreeMap.
@@ -1322,8 +1322,8 @@ const doorCount = n => `${n} door${n === 1 ? "" : "s"}`, setText = (el, t) => { 
 const doorLabel = f => fixUnits(pinLabel(f)), distOf = (me, f) => llDist(me, f.geometry.coordinates[1], f.geometry.coordinates[0]);
 function doorItem(f, label) { const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "door"; b.textContent = label; b.onclick = () => openCard(f, b); li.appendChild(b); return li; }
 function refreshPins() {      // called every 2 seconds and when the location changes: messages only, never the lists
-  if (!NEAR.list) {
-    if (myLL() && features.length) { nearMake(); if (NEAR.told && document.activeElement !== $("findBox") && !$("instr").classList.contains("open")) tellVO(nearWords()); }
+  if (!NEAR.list && !NEAR.busy) {
+    if (myLL() && features.length) { nearMake(); if (NEAR.told && findOpen() && document.activeElement !== $("findBox") && !$("instr").classList.contains("open")) tellVO(nearWords()); }
     else setText($("nearMsg"), nearWords());
   }
   if (sel) { $("cMeta").textContent = pinMeta(sel) || locShort(); if (!selViaSR) guideLabel(); }      // chosen from a list: the Guide button keeps the words it had when VoiceOver landed on it
@@ -1390,8 +1390,22 @@ async function search() {
   hit = me ? hit.map(f => ({ f, d: distOf(me, f) })).sort((a, b) => a.d - b.d).map(x => x.f) : hit.sort(byName);
   hit.forEach(f => $("findList").appendChild(doorItem(f, me || !f.properties.street ? doorLabel(f) : `${f.properties.name}, ${f.properties.street}`)));      // no position: the street tells two branches apart
   $("findList").hidden = false; setText($("findNote"), me ? "" : "No distances, because your location isn't known yet."); setText($("findCount"), `${doorCount(hit.length)} found`);
-  setTimeout(() => { if (gen === FIND.gen && !$("mapScreen").inert && !$("card").classList.contains("open")) $("findCount").focus(); }, 350);      // the keyboard closes first. Landing on the heading is what says the result, once
+  setTimeout(() => { if (gen === FIND.gen && findOpen() && !$("mapScreen").inert && !$("card").classList.contains("open")) $("findCount").focus(); }, 350);      // the keyboard closes first. Landing on the heading is what says the result, once
 }
+// ---- the magnifying glass opens the doors page over the map. VoiceOver is moved first, and only then is the map behind it switched off
+const findOpen = () => $("doors").classList.contains("open");
+$("btnSearch").onclick = async () => {
+  $("doors").classList.add("open"); $("doors").scrollTop = 0; $("findTitle").focus({ preventScroll: true });
+  setTimeout(() => { if (findOpen()) $("mapWrap").inert = true; }, 400);
+  if (NEAR.busy) return; NEAR.busy = true;                          // a new list each time the page is opened; after that, only on Refresh
+  NEAR.list = null; $("nearList").textContent = ""; $("nearList").hidden = $("btnMore").hidden = true; setText($("nearMsg"), myLL() ? "Listing the doors near you." : nearWords());
+  try { await compassSettled(); } finally { NEAR.busy = false; }
+  refreshPins(); if (findOpen() && !$("doors").contains(document.activeElement) && !$("card").classList.contains("open") && !$("mapScreen").inert) $("findTitle").focus({ preventScroll: true });      // the iPhone's motion question may have taken VoiceOver away
+};
+function findHide() { $("mapWrap").inert = false; $("doors").classList.remove("open"); }
+function findClose() { closeCard(); $("mapWrap").inert = false; $("btnSearch").focus({ preventScroll: true }); findHide(); }
+$("findBack").onclick = $("findBack2").onclick = findClose;
+document.addEventListener("keydown", e => { if (e.key === "Escape" && findOpen() && !$("mapScreen").inert) findClose(); });
 $("findForm").onsubmit = e => { e.preventDefault(); search(); };
 $("btnClear").onclick = () => { clearFound(); $("findBox").value = ""; $("findBox").focus(); tellVO("Search cleared.", 800); };
 // first press asks again; if that is refused too, the next press reloads the page, because Safari may need that before it will ask
