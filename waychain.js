@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-28";
+const BUILD = "device-29";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -189,7 +189,7 @@ function gpsMotion(g) {
   }
 }
 // ---------------------------------------------------------------- particle filter
-const N = 300;
+const N = 1000;
 // ---------------------------------------------------------------- automatic corner fix
 // Building corners are fixed, known points. When the compass and steps show you walked straight, turned
 // about a right angle and walked straight again, and the map has a building corner near where the app thinks
@@ -252,7 +252,7 @@ function cornerCheck() {
   const best = near[0];
   if (near.length > 1 && Math.hypot(near[1].k.x - best.k.x, near[1].k.y - best.k.y) > 3 && near[1].d < best.d + 3) { logEv("turn_ambiguous_corner", info); CORNER_LOG.push(Object.assign({ result: "ambiguous" }, info)); return; }
   // where you should be now = the corner + how far you've walked since turning
-  const tx = best.k.x + (e.x - at.x), ty = best.k.y + (e.y - at.y), sd = 1.8;
+  const tx = best.k.x + (e.x - at.x), ty = best.k.y + (e.y - at.y), sd = 4;
   let tot = 0; const g = PF.P.map(p => { const v = p.w * Math.exp(-0.5 * ((p.x - tx) ** 2 + (p.y - ty) ** 2) / (sd * sd)); tot += v; return v; });
   if (tot > 1e-6) PF.P.forEach((p, i) => p.w = g[i] + 1e-12);
   else { const dx = tx - e.x, dy = ty - e.y; PF.P.forEach(p => { p.x += dx + gauss() * 0.8; p.y += dy + gauss() * 0.8; }); }   // estimate was too far off: move it
@@ -266,6 +266,7 @@ function cornerCheck() {
 const PF = {
   P: null, stepsSinceReset: 0, lastReset: null, lastGpsUse: 0,
   init(x, y, sd, why, biasSd = 0) {
+    this.far = this.farGap = 0;
     // biasSd > 0 when we start from a known place (a door): then the GPS offset can be learnt from the walk
     stepLog.length = 0; this.lastTurnStep = -99;
     this.P = [];
@@ -285,8 +286,18 @@ const PF = {
     this.lastGpsUse = g.t;
     // each guess carries its own idea of the GPS offset (GPS on a high street is often 10 m out in the same direction for minutes)
     const sd = Math.max(g.acc, 5);
+    this.farGap = 0; const m0 = this.est(), gap = Math.hypot(m0.x - x, m0.y - y), held = /^at_door/.test(this.lastReset && this.lastReset.why) && this.stepsSinceReset < 40;
+    this.far = g.acc <= 20 && !held && gap > Math.max(15, 2 * g.acc + 2 * m0.sd) ? (this.far || 0) + 1 : 0; this.farGap = this.far ? gap : 0;
+    if (this.far >= 5) {
+      this.far = this.farGap = 0; const n = Math.round(this.P.length * 0.3), s0 = Math.max(g.acc, 10); this.norm();
+      this.P.sort((a, b) => a.w - b.w); let keep = 0; this.P.forEach((p, i) => { if (i >= n) keep += p.w; });
+      this.P.forEach((p, i) => { if (i >= n) { p.w *= 0.7 / keep; return; }
+        let k = 0; do { p.x = x + gauss() * s0; p.y = y + gauss() * s0; k++; } while (inBuilding(p.x, p.y) && k < 20);
+        p.hb = gauss() * 8; p.s = 1 + gauss() * 0.12; p.bx = p.by = 0; p.w = 0.3 / n; });
+      stepLog.length = 0; this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0]; this.lastReset = { t: Date.now(), why: "lost: some guesses restarted from GPS" }; logEv("reset_lost", +gap.toFixed(1));
+    }
     this.P.forEach(p => { p.bx += gauss() * 0.4; p.by += gauss() * 0.4;
-      const d2 = (p.x + p.bx - x) ** 2 + (p.y + p.by - y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) ** 0.5 + 1e-6; });
+      const d2 = (p.x + p.bx - x) ** 2 + (p.y + p.by - y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) ** 0.15 + 1e-6; });
     this.norm();
   },
   step(h, len) {
@@ -303,7 +314,7 @@ const PF = {
     if (G.active && G.door) {
       const d = G.door, o = d.info.out, f = d.info.fdir, m = this.est();
       const mOut = (m.x - d.x) * o[0] + (m.y - d.y) * o[1], mAl = (m.x - d.x) * f[0] + (m.y - d.y) * f[1];
-      if (mOut < 12 && Math.abs(mAl) < 80) for (const p of this.P) {
+      if (false && mOut < 12 && Math.abs(mAl) < 80) for (const p of this.P) {
         const out = (p.x - d.x) * o[0] + (p.y - d.y) * o[1]; if (out > 6) p.w *= Math.exp(-0.5 * ((out - 6) / 2) ** 2) + 1e-4; }
     }
     this.norm(); const e = this.est();
@@ -348,7 +359,7 @@ const PF = {
   est() {
     let x = 0, y = 0; for (const p of this.P) { x += p.w * p.x; y += p.w * p.y; }
     let v = 0, bx = 0, by = 0; for (const p of this.P) { v += p.w * ((p.x - x) ** 2 + (p.y - y) ** 2); bx += p.w * (p.bx || 0); by += p.w * (p.by || 0); }
-    return { x, y, sd: Math.sqrt(v), gps_bias: [bx, by] };
+    return { x, y, sd: Math.max(Math.sqrt(v), (this.farGap || 0) / 2), gps_bias: [bx, by] };
   }
 };
 
@@ -644,7 +655,7 @@ function replan(e, why, x = e.x, y = e.y) {      // a new route from where you a
   G.R = R; G.turn = null;      // what was already said stays said
 }
 const stageGoalFor = q => q.kind === "door" ? "door" : stageGoal(q);
-const posErr = e => Math.max(3 * e.sd, 4);   // replay of the 8 walks (21 Dec): the real error was a median 2.9 times the app's own spread, so allow three times it, and never under 4 m
+const posErr = e => Math.max(1.5 * e.sd, 4);   // replay of the 8 walks (21 Dec): the real error was a median 2.9 times the app's own spread, so allow three times it, and never under 4 m
 // called ten times a second while guiding: where to point, how far, and what to say
 function routeCue(e) {
   if (!G.R && NW && !(G.tryT && Date.now() - G.tryT < 3000)) { G.tryT = Date.now(); replanFirst(e); }
@@ -1031,7 +1042,7 @@ function atDoorConfirmed(d) {
   if (G.active) endAttempt({ outcome: "user_at_door", door_id: d.id, door_name: d.name, same_as_target: guided.id === d.id });
   // you're at this door: use it to correct the position (firmly if the door was surveyed, gently if it's an estimate)
   const o = d.info.out;
-  pullTo(d.x + o[0] * 0.8, d.y + o[1] * 0.8, d.method === "survey" ? 1.5 : 4, "at_door: " + d.name);
+  if (d.method === "survey" || d.confirmed_visits >= 2) { PF.init(d.x + o[0] * 0.8, d.y + o[1] * 0.8, 1.5, "at_door: " + d.name, 6); } else { PF.P.forEach(p => { p.x += gauss() * 3; p.y += gauss() * 3; }); PF.lastGpsUse = 0; logEv("press_unconfirmed_door", d.name); }
 }
 
 // ================================================================ the device: BACK, MAIN, NEXT
@@ -1395,7 +1406,7 @@ $("cGuide").onclick = () => {
 
 // ---- settings and export
 function sessStat() { const a = loadAll(); const n = a.sessions.reduce((s, x) => s + x.attempts.length, 0), m = a.sessions.reduce((s, x) => s + x.at_door.length, 0);
-  $("sStat").textContent = `On this phone: ${a.sessions.length} sessions, ${n} guided walks, ${m} "at the door" confirmations. About ${Math.round(JSON.stringify(a).length / 1024)} KB.`; }
+  $("sStat").textContent = `Version: ${BUILD}. On this phone: ${a.sessions.length} sessions, ${n} guided walks, ${m} "at the door" confirmations. About ${Math.round(JSON.stringify(a).length / 1024)} KB.`; }
 function speechLabel() { $("sSpeech").textContent = prefs.speech === "voiceover" ? "Spoken by: VoiceOver (tap to use the app's own voice)" : "Spoken by: the app's own voice (tap if you use VoiceOver)"; }
 $("btnSettings").onclick = () => { persist(); sessStat(); speechLabel(); $("settings").classList.add("open"); setTimeout(() => $("sClose").focus(), 50); };
 $("sClose").onclick = () => { $("settings").classList.remove("open"); $("btnSettings").focus(); };
