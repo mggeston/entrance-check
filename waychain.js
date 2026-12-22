@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-33";
+const BUILD = "device-34";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -86,6 +86,7 @@ function silentWavUrl() {
   return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
 }
 function unlockAudio() {
+  S.unlockT = Date.now();
   try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}   // iOS 17+: ignore the silent switch
   try { if (!silentEl) { silentEl = document.createElement("audio"); silentEl.src = silentWavUrl(); silentEl.loop = true; silentEl.setAttribute("playsinline", ""); silentEl.setAttribute("x-webkit-airplay", "deny"); }
         const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {}
@@ -1591,10 +1592,27 @@ setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); re
 // "My location": bring the map back to you. If you aren't found yet, it goes there as soon as you are.
 $("btnLocate").onclick = () => { const me = myLL(); if (!me) { centred = false; askAgain("my location"); locTell(); return; }
   tellVO("The map now shows where you are."); centred = true; drawMe(); map.flyTo({ center: [me.lon, me.lat], zoom: Math.max(map.getZoom(), 17), duration: 800 }); };
-// "Where am I?": spoken by the app's own voice, the same words as on the Waychain page
-$("btnWhere").onclick = async () => { startSensors(); if (!whereAmI()) askAgain("where am i"); const n = btnWhereN = btnWhereN + 1; await compassSettled(); for (let i = 0; i < 10 && S.heading == null; i++) await ownNap(100); const k = areaHere(); if (k) await loadGuide(k).catch(() => {});
-  if (n === btnWhereN && !$("devScreen").classList.contains("on")) say(whereWords2()); };
-let btnWhereN = 0, leaving = null;
+// a ring round the map button you pressed. On "Where am I?" it stays until the voice starts
+let ringT = 0, ringB = null, ringAt = 0;
+function ringOff() { clearTimeout(ringT); if (ringB) ringB.classList.remove("tapped", "wait"); ringB = null; }
+function ringSoon() { clearTimeout(ringT); ringT = setTimeout(ringOff, Math.max(0, 500 - (Date.now() - ringAt))); }      // at least half a second, or it only flashes
+function ringOn(b, wait) { ringOff(); ringB = b; ringAt = Date.now(); b.classList.add("tapped"); if (wait) b.classList.add("wait"); ringT = setTimeout(ringOff, wait ? 25000 : 700); }
+document.querySelectorAll("#mapBtns button, #btnInstr, #btnSettings").forEach(b => b.addEventListener("click", () => { const w = b.id === "btnWhere"; if (!w) whereStop(); ringOn(b, w); }, true));
+// "Where am I?": spoken by the app's own voice, the same words as on the Waychain page.
+// Starting the sound engine while speech plays cuts the speech off on iPhone. So: stop the old answer at once, start the sound only if it has stopped, then leave a gap before speaking
+let btnWhereN = 0, leaving = null, whereU = null, whereCut = 0;
+function whereStop() { btnWhereN++; if (whereU && UTTS.includes(whereU)) { SAY_GEN++; whereCut = Date.now(); speakUntil = whereCut + 300; try { speechSynthesis.cancel(); } catch (e) {} } whereU = null; }
+const soundAsleep = () => !silentEl || silentEl.paused || !AC || AC.state !== "running" || audioFrozen();
+$("btnWhere").onclick = async () => { whereStop(); const n = btnWhereN;
+  if (!S.starting || Date.now() - (S.unlockT || 0) > 1000 && soundAsleep()) startSensors();
+  if (!whereAmI()) askAgain("where am i"); await compassSettled(); for (let i = 0; i < 10 && S.heading == null; i++) await ownNap(100); const k = areaHere(); if (k) await loadGuide(k).catch(() => {});
+  const t0 = Date.now(), app = prefs.speech !== "voiceover" && "speechSynthesis" in window;
+  while (app && n === btnWhereN && (Date.now() < Math.max((S.unlockT || 0) + 400, whereCut + 150) || (speechSynthesis.speaking || speechSynthesis.pending) && Date.now() - t0 < 800)) await ownNap(30);
+  if (n !== btnWhereN) return; if ($("devScreen").classList.contains("on")) { ringOff(); return; }
+  const words = whereWords2(); say(words); if (!app) { ringSoon(); return; }
+  speakUntil += words.length * 40;      // a long answer: a slow voice must not be taken for one that never ended
+  const u = whereU = UTTS[UTTS.length - 1], on = u.onstart, end = u.onend; clearTimeout(ringT); ringT = setTimeout(ringOff, 6000);
+  const done = () => { if (whereU === u) ringSoon(); }; u.onstart = e => { done(); on(e); }; u.onend = u.onerror = e => { done(); end(e); }; };
 function afterGuide() { const t0 = Date.now(), least = prefs.speech === "voiceover" ? 2500 : 300; clearInterval(leaving);
   leaving = setInterval(() => { const t = Date.now() - t0; if (t < least || SPEAKING && t < 6000) return; clearInterval(leaving); leaving = null; clearInterval(voWait); voWait = null;
     if ($("devScreen").classList.contains("on") && !G.active && !pendingStart) showMap(); }, 100); }
