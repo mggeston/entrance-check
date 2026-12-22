@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-29";
+const BUILD = "device-30";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -760,7 +760,7 @@ function afterPermission() {
   logEv("permissions", JSON.stringify(S.perm));
 }
 // VoiceOver users hear the page instructions first (hidden for everyone else)
-setTimeout(() => { const h = $("srIntro"); if (h) h.focus({ preventScroll: true }); }, 300);
+setTimeout(() => { const h = $("findTitle"); if (h) h.focus({ preventScroll: true }); }, 300);
 // first tap anywhere unlocks sound and asks for compass and motion
 document.addEventListener("click", function firstTap() { document.removeEventListener("click", firstTap, true); startSensors(); }, true);
 async function keepAwake() { try { if ("wakeLock" in navigator && !(S.wake && !S.wake.released)) S.wake = await navigator.wakeLock.request("screen"); } catch (e) {} }
@@ -794,8 +794,9 @@ function locWords() {
 }
 const locShort = () => LOC.state === "blocked" ? "Location is off." : "Finding your position.";
 // on the map: shown for looking at, and read out by VoiceOver (silent for everyone else)
-function tellVO(text) { const L = $("gLive"); L.textContent = ""; setTimeout(() => { L.textContent = text; }, 60); }
-function locTell() { LOC.told = true; toast(locWords(), 9000, true); tellVO(locWords()); }
+function tellVO(text, wait = 60) { const L = $("gLive"), k = tellVO.n = (tellVO.n || 0) + 1; L.textContent = ""; setTimeout(() => { if (k === tellVO.n) L.textContent = text; }, wait);
+  setTimeout(() => { if (k === tellVO.n && L.textContent === text) L.textContent = ""; }, wait + 7000); }
+function locTell() { LOC.told = NEAR.told = true; toast(locWords(), 9000, true); tellVO(locWords()); }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") askAgain("came back to the page"); });
 let lateTold = false;      // the question is still unanswered after 10 seconds: say so once
 setInterval(() => { if (!lateTold && locLate() && !myLL() && document.visibilityState === "visible" && !$("devScreen").classList.contains("on") && !$("instr").classList.contains("open")) { lateTold = true; locLog("location", "unanswered"); refreshPins(true); locTell(); } }, 1000);
@@ -1243,15 +1244,15 @@ function closeHelp() { $("devScreen").inert = false; $($("voHelp").hidden ? "voT
 $("dHelpClose").onclick = $("dHelpTop").onclick = closeHelp;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dHelp").classList.contains("open")) closeHelp(); });
 setInterval(() => { if ($("devScreen").classList.contains("on")) voDraw(); }, 300);
-function showMap() { if (pendingStart) { clearTimeout(pendingStart.h); pendingStart = null; } $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); setTimeout(() => $("srIntro").focus({ preventScroll: true }), 50); }
+function showMap() { if (pendingStart) { clearTimeout(pendingStart.h); pendingStart = null; } $("devScreen").classList.remove("on"); $("devScreen").setAttribute("aria-hidden", "true"); $("mapScreen").removeAttribute("aria-hidden"); $("mapScreen").inert = false; DEV.state = "idle"; refreshPins(true); setTimeout(() => { $("flow").scrollTop = $("doors").scrollTop = 0; $("findTitle").focus({ preventScroll: true }); }, 50); }
 bindButton($("dMain"), "MAIN"); bindButton($("dNext"), "NEXT"); bindButton($("dBack"), "BACK");
 
 // ---- map: vector map (sharp at every zoom, rotates with two fingers). OpenStreetMap data via OpenFreeMap.
 const map = new maplibregl.Map({ container: "map", style: "https://tiles.openfreemap.org/styles/liberty", center: [AREAS[AREA].lon, AREAS[AREA].lat], zoom: 17, minZoom: 4, maxZoom: 22,
-  pitchWithRotate: false, touchPitch: false, maxPitch: 0, attributionControl: { compact: true } });
+  pitchWithRotate: false, touchPitch: false, maxPitch: 0, attributionControl: false });
 map.touchZoomRotate.enableRotation(); map.dragRotate.enable(); map.keyboard.enable();
 map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: false }), "top-left");   // compass: tap to turn north up again
-map.getCanvas().setAttribute("aria-hidden", "true");
+map.getCanvas().setAttribute("aria-hidden", "true"); map.getCanvas().tabIndex = -1;
 document.querySelectorAll("#map .maplibregl-ctrl-top-left button").forEach(b => { b.setAttribute("aria-hidden", "true"); b.tabIndex = -1; });   // turning the map is for looking at
 const pins = {}; let sel = null, meDot = null, centred = false, styleReady = false;
 map.on("load", () => { styleReady = true;
@@ -1313,40 +1314,86 @@ function drawPins() {
   });
   refreshPins(true);
 }
-// VoiceOver door list: the doors within 800 m of you, nearest first, whatever part of the map is on screen.
-// The order only changes once you have moved 10 m, and each door keeps its own button, so location wobble
-// doesn't move VoiceOver off the door it is on.
-const SR_MAX = 800, SR_MOVE = 10; let lastOrder = null, lastOrderAt = null;
-function refreshPins(force) {
-  const box = $("srList"); if (!box) return;
-  const me = myLL();
-  let list = [];
-  if (me) list = features.map(f => ({ f, dist: llDist(me, f.geometry.coordinates[1], f.geometry.coordinates[0]) })).filter(x => x.dist <= SR_MAX).sort((a, b) => a.dist - b.dist);
-  const order = !me ? "none " + locWords() : list.map(x => x.f.properties.id).join(",");
-  const inList = box.contains(document.activeElement);
-  const moved = !me || !lastOrderAt || llDist(lastOrderAt, me.lat, me.lon) >= SR_MOVE;
-  const hadNone = String(lastOrder).startsWith("none"), onTry = document.activeElement && document.activeElement.id === "locTry";
-  if (force || (order !== lastOrder && (!inList || hadNone) && moved)) {
-    lastOrder = order; lastOrderAt = me; const have = {};
-    if (!me) { locBox(box); if (sel) $("cMeta").textContent = locShort(); return; }
-    [...box.children].forEach(n => { if (n.dataset.id && list.some(x => x.f.properties.id === n.dataset.id)) have[n.dataset.id] = n; else n.remove(); });
-    if (!list.length) { const t = document.createElement("p"); t.textContent = "No doors within 800 metres of you."; box.appendChild(t); }
-    list.forEach(({ f }, i) => { let b = have[f.properties.id];
-      if (!b) { b = document.createElement("button"); b.className = "sr"; b.dataset.id = f.properties.id; b.addEventListener("click", () => openCard(f, true)); }
-      if (box.children[i] !== b) box.insertBefore(b, box.children[i] || null); });
+// ---- the doors panel above the map: search, then the doors near you (device-30). One list for everyone, made of ordinary buttons.
+// Nothing here changes by itself once it is listed: the nearby list only on Refresh, the results only on Search. The one exception is the
+// very first list, which appears under its message when the first position arrives (there is nothing in it to be reading before that).
+const NEAR_M = 200, PAGE = 20, NEAR = { list: null, shown: 0, busy: false, told: false }, FIND = { gen: 0 };
+const doorCount = n => `${n} door${n === 1 ? "" : "s"}`, setText = (el, t) => { if (el.textContent !== t) el.textContent = t; el.hidden = !t; };
+const doorLabel = f => fixUnits(pinLabel(f)), distOf = (me, f) => llDist(me, f.geometry.coordinates[1], f.geometry.coordinates[0]);
+function doorItem(f, label) { const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "door"; b.textContent = label; b.onclick = () => openCard(f, b); li.appendChild(b); return li; }
+function refreshPins() {      // called every 2 seconds and when the location changes: messages only, never the lists
+  if (!NEAR.list) {
+    if (myLL() && features.length) { nearMake(); if (NEAR.told && document.activeElement !== $("findBox") && !$("instr").classList.contains("open")) tellVO(nearWords()); }
+    else setText($("nearMsg"), nearWords());
   }
-  if (me && onTry && box.querySelector("button")) setTimeout(() => { const b = box.querySelector("button"); if (b) b.focus({ preventScroll: true }); }, 50);   // the "try again" button has gone: go to the nearest door
-  box.querySelectorAll("button").forEach(b => { const q = pins[b.dataset.id]; const t = q && pinLabel(q.f); if (t && b.textContent !== t) b.textContent = t; });
-  if (sel) { $("cMeta").textContent = pinMeta(sel) || locShort(); guideLabel(); }
+  if (sel) { $("cMeta").textContent = pinMeta(sel) || locShort(); if (!selViaSR) guideLabel(); }      // chosen from a list: the Guide button keeps the words it had when VoiceOver landed on it
 }
-// No location yet: the reason in plain words, and a button to ask again (both stay in place, so VoiceOver isn't moved)
-function locBox(box) {
-  [...box.children].forEach(n => { if (n.id !== "locMsg" && n.id !== "locTry") n.remove(); });
-  let p = $("locMsg"), b = $("locTry"); const words = locWords(), stuck = LOC.state !== "waiting" || locLate();
-  if (!p || !p.isConnected) { p = document.createElement("p"); p.id = "locMsg"; box.insertBefore(p, box.firstChild); }
-  const full = words + (stuck ? "" : " The doors near you will be listed here, nearest first."); if (p.textContent !== full) p.textContent = full;
-  if (stuck && (!b || !b.isConnected)) { b = document.createElement("button"); b.id = "locTry"; b.className = "sr"; b.textContent = "Try location again"; b.onclick = tryLocation; box.appendChild(b); }
+function nearWords() {
+  if (NEAR.list) { const n = NEAR.list.length; return !n ? "No doors within 200 metres of you. You can still search the whole town." : `${doorCount(n)} within 200 metres.` + (NEAR.shown < n ? ` Showing the nearest ${NEAR.shown}.` : ""); }
+  if (myLL()) return doorsLoaded ? "Could not load the doors. Check your connection, then reload the page." : "Loading the doors.";
+  return locWords() + (LOC.state !== "waiting" || locLate() ? " Then press Refresh. You can still search by name." : " The doors near you will be listed here.");
 }
+function nearMake() {         // a new list, from where you are now
+  const me = myLL(); if (!me || !features.length) return false;
+  NEAR.list = features.map(f => ({ f, d: distOf(me, f) })).filter(x => x.d <= NEAR_M).sort((a, b) => a.d - b.d).map(x => ({ f: x.f, label: doorLabel(x.f) }));
+  NEAR.shown = 0; $("nearList").textContent = ""; nearMore(); $("btnMore").hidden = NEAR.shown >= NEAR.list.length; return true;
+}
+function nearMore() {         // the next 20; gives back the first new button
+  const L = $("nearList"), k = NEAR.shown; NEAR.list.slice(k, k + PAGE).forEach(x => L.appendChild(doorItem(x.f, x.label)));
+  NEAR.shown = Math.min(k + PAGE, NEAR.list.length); L.hidden = !NEAR.shown; setText($("nearMsg"), nearWords());
+  return L.children[k] && L.children[k].firstChild;
+}
+// the first tap may have just asked for the compass: give it a moment, so the words can be "ahead on your left"
+async function compassSettled() {
+  const nap = ms => new Promise(ok => setTimeout(ok, ms)); if (S.starting) await Promise.race([S.starting, nap(15000)]);
+  for (let i = 0; i < 10 && S.perm.orient === "granted" && !compassLive(); i++) await nap(100);
+}
+$("btnMore").onclick = () => { const b = nearMore(); if (b) b.focus(); $("btnMore").hidden = NEAR.shown >= NEAR.list.length; };      // move first, then take the button away
+$("btnRefresh").onclick = async () => {
+  if (NEAR.busy) return; NEAR.busy = true; try { await compassSettled(); } finally { NEAR.busy = false; }
+  if (!myLL()) { NEAR.told = true; tryLocation(); return; }
+  if (nearMake()) tellVO("Updated. " + nearWords()); else { setText($("nearMsg"), nearWords()); tellVO(nearWords()); }
+};
+// ---- search: the whole town you are in (or last used). St Albans is two areas in the files but one town to search.
+const townKeys = () => { const k = areaHere() || AREA; return k.startsWith("stalbans") ? ["stalbans", "stalbans_south"] : [k]; };
+const plain = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/['\u2018\u2019`]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\bsaint\b/g, "st").trim();
+const LITTLE = new Set(["the", "and", "of", "at", "a"]);
+const wordsOf = s => { const w = plain(s).split(" ").filter(Boolean), k = w.filter(x => !LITTLE.has(x)); return k.length ? k : w; };
+function slips(a, b) {        // how many letters are wrong, missing, extra or swapped
+  let p2 = null, p = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { const r = [i]; for (let j = 1; j <= b.length; j++) { const same = a[i - 1] === b[j - 1] ? 0 : 1; r[j] = Math.min(p[j] + 1, r[j - 1] + 1, p[j - 1] + same);
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) r[j] = Math.min(r[j], p2[j - 2] + 1); } p2 = p; p = r; }
+  return p[b.length];
+}
+const nearly = (q, w) => { const most = q.length <= 3 ? 0 : q.length <= 6 ? 1 : 2; return Math.abs(q.length - w.length) <= most && slips(q, w) <= most; };
+// best kind of match that finds anything: spelt right, then small slips, then a name that is only part of what was said ("Boots the chemist")
+function findDoors(text, list) {
+  const Q = wordsOf(text), q1 = Q.join(""); if (!Q.length) return [];
+  const N = list.map(f => { const w = wordsOf(f.properties.name); return { f, w, one: w.join("") }; });
+  const right = (q, w) => q.length === 1 ? w === q : w.startsWith(q) || q.length > 2 && w.includes(q);
+  for (const ok of [n => Q.every(q => n.w.some(w => right(q, w))) || q1.length > 3 && (n.one.startsWith(q1) || Q.length > 1 && n.one.includes(q1)),
+                    n => Q.every(q => n.w.some(w => right(q, w) || nearly(q, w))) || nearly(q1, n.one),
+                    n => n.w.every(w => Q.some(q => q === w || nearly(q, w)))]) { const hit = N.filter(ok); if (hit.length) return hit.map(n => n.f); }
+  return [];
+}
+function clearFound() { FIND.gen++; setText($("findMsg"), ""); setText($("findCount"), ""); setText($("findNote"), ""); $("findList").textContent = ""; $("findList").hidden = true; }
+function findFail(words) { setText($("findMsg"), words); $("findBox").focus(); tellVO(words, 800); }      // stay in the box; speak once VoiceOver has read the box
+async function search() {
+  clearFound(); const gen = FIND.gen, box = $("findBox"), text = box.value, keys = townKeys(), town = AREAS[keys[0]].name;
+  if (!wordsOf(text).length) return findFail("Type or say the name of a shop or place first.");
+  if (!doorsLoaded) return findFail("Still loading the doors. Try again in a moment.");
+  if (keys.some(k => DOORS_FAILED.has(k))) return findFail(`Could not load the doors for ${town}. Check your connection, then reload the page.`);
+  let hit = findDoors(text, features.filter(f => keys.includes(DOOR_AREA[f.properties.id])));
+  if (!hit.length) return findFail(`No doors found in ${town} for ${text.trim()}. Check the spelling, or try a shorter name.`);
+  box.blur(); await compassSettled(); if (gen !== FIND.gen) return;
+  const me = myLL(), byName = (a, b) => a.properties.name.localeCompare(b.properties.name);
+  hit = me ? hit.map(f => ({ f, d: distOf(me, f) })).sort((a, b) => a.d - b.d).map(x => x.f) : hit.sort(byName);
+  hit.forEach(f => $("findList").appendChild(doorItem(f, me || !f.properties.street ? doorLabel(f) : `${f.properties.name}, ${f.properties.street}`)));      // no position: the street tells two branches apart
+  $("findList").hidden = false; setText($("findNote"), me ? "" : "No distances, because your location isn't known yet."); setText($("findCount"), `${doorCount(hit.length)} found`);
+  setTimeout(() => { if (gen === FIND.gen && !$("mapScreen").inert && !$("card").classList.contains("open")) $("findCount").focus(); }, 350);      // the keyboard closes first. Landing on the heading is what says the result, once
+}
+$("findForm").onsubmit = e => { e.preventDefault(); search(); };
+$("btnClear").onclick = () => { clearFound(); $("findBox").value = ""; $("findBox").focus(); tellVO("Search cleared.", 800); };
 // first press asks again; if that is refused too, the next press reloads the page, because Safari may need that before it will ask
 function tryLocation() {
   if (LOC.tries++ && LOC.state === "blocked") { persist(); location.reload(); return; }
@@ -1371,10 +1418,10 @@ $("btnLocate").onclick = () => { const me = myLL(); if (!me) { centred = false; 
   tellVO("The map now shows where you are."); centred = true; drawMe(); map.flyTo({ center: [me.lon, me.lat], zoom: Math.max(map.getZoom(), 17), duration: 800 }); };
 // "Waychain": the device without guiding. NEXT, BACK and MAIN choose from the doors near you.
 $("btnDevice").onclick = () => { startSensors(); askAgain("waychain"); const k = areaHere(); if (k) loadGuide(k).catch(() => toast("Could not load the map data. Check your connection and try again.")); DEV.state = "idle"; showDevice(); };
-let selViaSR = false;
+let selViaSR = false, selBtn = null;      // chosen from a list (search or nearby), and its button
 function guideLabel() { if (sel) $("cGuide").setAttribute("aria-label", `Guide to ${sel.properties.name}` + (pinMeta(sel) ? `, ${pinMeta(sel)}` : "") + ". Double-tap to start."); }
 function openCard(f, viaSR) {
-  sel = f; selViaSR = !!viaSR; $("cName").textContent = f.properties.name; $("cMeta").textContent = pinMeta(f) || locShort(); guideLabel();
+  sel = f; selViaSR = !!viaSR; selBtn = viaSR || null; $("cName").textContent = f.properties.name; $("cMeta").textContent = pinMeta(f) || locShort(); guideLabel();
   Object.values(pins).forEach(q => q.el.classList.toggle("sel", q.f === f));
   $("card").classList.add("open");
   // VoiceOver lands on the Guide button and reads the door's name and distance: the next double-tap starts guiding
@@ -1382,7 +1429,7 @@ function openCard(f, viaSR) {
 }
 function closeCard() { $("card").classList.remove("open"); sel = null; Object.values(pins).forEach(q => q.el.classList.remove("sel")); }
 // closing the pop-up puts VoiceOver back on the door you had chosen
-$("cClose").onclick = () => { const b = selViaSR && sel && [...$("srList").children].find(n => n.dataset.id === sel.properties.id); closeCard(); if (b) setTimeout(() => b.focus({ preventScroll: true }), 50); };
+$("cClose").onclick = () => { const b = selBtn; closeCard(); if (b && b.isConnected) setTimeout(() => b.focus(), 50); };
 map.on("click", closeCard);
 // VoiceOver: guiding starts after a moment, so the app doesn't talk over VoiceOver reading the page's title (or at the first press)
 let pendingStart = null, swallowUntil = 0;
@@ -1445,11 +1492,11 @@ setInterval(() => { if (areaChecked || !S.gps || G.active || pendingStart) retur
   const k = areaHere(); if (k) loadGuide(k).catch(() => { areaChecked = false; }); }, 5000);
 
 // ---- load data: the doors of every area
-const DOOR_AREA = {};
+const DOOR_AREA = {}, DOORS_FAILED = new Set(); let doorsLoaded = false;
 Promise.all(Object.keys(AREAS).map(k => getJson(AREAS[k].doors).then(fc =>
-  fc.features.filter(f => (f.properties.version || "v2") === "v2").map(f => { DOOR_AREA[f.properties.id] = k; return f; })).catch(() => [])))
-  .then(lists => { features = [].concat(...lists); if (!features.length) toast("Could not load the door estimates"); drawPins(); });
+  fc.features.filter(f => (f.properties.version || "v2") === "v2").map(f => { DOOR_AREA[f.properties.id] = k; return f; })).catch(() => { DOORS_FAILED.add(k); return []; })))
+  .then(lists => { features = [].concat(...lists); doorsLoaded = true; if (!features.length) toast("Could not load the door estimates"); drawPins(); });
 
-window.Waychain = { PF, S, G: () => G, DEV, pitchFor, tickGap, get SPEAKING() { return SPEAKING; }, doorsList, nearest, startGuide, onStep, onGps, ll2xy, xy2ll, prefs, idbReady, loadAll, persist,
+window.Waychain = { PF, S, G: () => G, DEV, pitchFor, tickGap, get SPEAKING() { return SPEAKING; }, doorsList, nearest, findDoors, startGuide, onStep, onGps, ll2xy, xy2ll, prefs, idbReady, loadAll, persist,
   strideNow, pullTo, atDoorConfirmed, planRoute, stageGoalFor, inBuilding, cellAt, get NW() { return NW; }, _testStopLoop: () => { clearInterval(loop); loop = null; }, _testAudio: () => AC, map, get GD() { return GD; }, mainClick, mainDouble, mainHold, move, atDoorStart, P, pressDown, pressUp, CORNER_LOG };
 })();

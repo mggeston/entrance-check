@@ -2,7 +2,7 @@
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#eef0f2">
 <title>Waychain</title>
@@ -10,26 +10,25 @@
 <style>
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html, body { margin:0; height:100%; overflow:hidden; font:17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:#1b1f24; background:#eef0f2; }
-  #mapScreen, #map { position:absolute; inset:0; }
+  #mapScreen, #map, #flow { position:absolute; inset:0; }
   #mapScreen, #devScreen { overflow:hidden; overflow:clip; }   /* nothing may stick out below the screen, or moving VoiceOver nudges the whole page up */
-  .maplibregl-ctrl-attrib { font-size:10px; }
-  .maplibregl-ctrl-top-left { top:env(safe-area-inset-top); left:env(safe-area-inset-left); }
+  .maplibregl-ctrl-top-left { left:env(safe-area-inset-left); }
   .maplibregl-ctrl-group button { width:44px; height:44px; }
   .pin { width:28px; height:28px; display:flex; align-items:center; justify-content:center; cursor:pointer; }
   .pin span { width:16px; height:16px; border-radius:50%; background:#c4302b; border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.45); }
   .pin.sel span { width:22px; height:22px; outline:3px solid #f2c200; }
   .pin:focus-visible { outline:3px solid #0a5bd3; border-radius:50%; }
   .me { width:18px; height:18px; border-radius:50%; background:#0a5bd3; border:3px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.35); pointer-events:none; }
-  #btnSettings { position:absolute; z-index:1000; right:calc(10px + env(safe-area-inset-right)); top:calc(10px + env(safe-area-inset-top)); width:48px; height:48px;
+  #btnSettings { position:absolute; z-index:1000; right:calc(10px + env(safe-area-inset-right)); top:10px; width:48px; height:48px;
                  border-radius:24px; border:1px solid #d9dde3; background:#fff; font-size:22px; box-shadow:0 1px 4px rgba(0,0,0,.2); }
-  #btnLocate, #btnDevice { position:absolute; z-index:1000; bottom:calc(60px + env(safe-area-inset-bottom)); height:52px; border-radius:26px; box-shadow:0 1px 4px rgba(0,0,0,.3); }
+  #btnLocate, #btnDevice { position:absolute; z-index:1000; bottom:calc(36px + env(safe-area-inset-bottom)); height:52px; border-radius:26px; box-shadow:0 1px 4px rgba(0,0,0,.3); }
   #btnLocate { right:calc(10px + env(safe-area-inset-right)); width:52px; padding:0; border:1px solid #d9dde3; background:#fff; color:#0a5bd3; display:flex; align-items:center; justify-content:center; }
   #btnDevice { left:50%; transform:translateX(-50%); padding:0 26px; border:none; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
   #card { position:absolute; z-index:1001; left:0; right:0; bottom:0; background:#fff; border-radius:18px 18px 0 0; box-shadow:0 -2px 14px rgba(0,0,0,.2);
           padding:16px 16px calc(16px + env(safe-area-inset-bottom)); transform:translateY(110%); visibility:hidden; transition:transform .18s ease, visibility 0s .18s; }
   #card.open { transform:none; visibility:visible; transition:transform .18s ease; }
-  #card h2 { margin:0 40px 4px 0; font-size:22px; } #cMeta { color:#4b5560; margin-bottom:12px; }
-  #cGuide { width:100%; min-height:64px; font-size:22px; font-weight:700; border:none; border-radius:16px; background:#1a7f37; color:#fff; }
+  #card { max-height:90%; overflow:auto; } #card h2 { margin:0 40px 4px 0; font-size:1.3em; } #cMeta { color:#4b5560; margin-bottom:12px; }
+  #cGuide { width:100%; min-height:64px; font:inherit; font-size:1.3em; font-weight:700; border:none; border-radius:16px; background:#1a7f37; color:#fff; }
   #cClose { position:absolute; right:10px; top:8px; border:none; background:none; font-size:28px; width:44px; height:44px; }
   #settings { position:absolute; inset:0; z-index:1100; background:rgba(0,0,0,.4); display:none; align-items:flex-end; }
   #settings.open { display:flex; }
@@ -103,7 +102,7 @@
   #dHelp .sw { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
   #dHelp ul { margin:0; padding-left:0; list-style:none; } #dHelp li { margin:10px 0; }   /* no bullets: VoiceOver reads them out */
   #dKeyClose, #dHelpClose, #dHelpTop { width:100%; min-height:52px; margin-top:16px; border:none; border-radius:12px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
-  #btnInstr { position:absolute; z-index:1000; left:50%; transform:translateX(-50%); top:calc(10px + env(safe-area-inset-top)); min-height:48px; padding:0 20px; border-radius:24px; border:1px solid #d9dde3; background:#fff;
+  #btnInstr { position:absolute; z-index:1000; left:50%; transform:translateX(-50%); top:10px; min-height:48px; padding:0 20px; border-radius:24px; border:1px solid #d9dde3; background:#fff;
               color:#0a4fb8; display:flex; align-items:center; font:600 17px/1 -apple-system, system-ui, sans-serif; text-decoration:underline; box-shadow:0 1px 4px rgba(0,0,0,.2); }
   #instr { position:fixed; inset:0; z-index:1300; display:none; background:#fff; color:#1b1d21; overflow:auto; -webkit-overflow-scrolling:touch; }
   #instr.open { display:block; }
@@ -118,18 +117,58 @@
   #voMain[hidden], #voPick[hidden] { display:none; }
   #voMain .sr, #voPick .sr { position:relative; display:block; margin:0 0 1px; }
   #voMain .sr[hidden] { display:none; }
+  /* ---- the doors panel (search and nearby doors) above the map. Text follows the iPhone's own Larger Text setting. When text is very
+     large or the screen very short, the panel keeps a useful height and the whole page scrolls instead */
+  #flow { display:flex; flex-direction:column; overflow:auto; }
+  @media (pointer:coarse) { @supports (font:-apple-system-body) { #flow, #card { font:-apple-system-body; } } }
+  #doors { flex:0 0 auto; max-height:max(56%, 16em); overflow:auto; background:#fff; color:#1b1f24; border-bottom:2px solid #4b5560;
+           padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 16px calc(16px + env(safe-area-inset-left)); }
+  #mapWrap { position:relative; flex:1 0 auto; min-height:max(44%, 240px); }
+  #doors h1, #doors h2 { font-size:1.35em; line-height:1.2; margin:0 0 .4em; } #doors h2 { margin-top:1.1em; } #doors p { margin:.5em 0; }
+  #doors label { display:block; font-weight:600; margin-bottom:.25em; }
+  #findBox { display:block; width:100%; min-height:52px; padding:8px 12px; font:inherit; font-size:max(1em, 16px); color:#1b1f24; background:#fff; border:2px solid #4b5560; border-radius:10px; -webkit-appearance:none; appearance:none; }
+  #findBox::-webkit-search-cancel-button { display:none; }   /* it has no label; Clear search does its job */
+  .row { display:flex; flex-wrap:wrap; gap:10px; margin-top:10px; }
+  #doors button { font:inherit; font-weight:600; min-height:52px; padding:8px 18px; border-radius:10px; border:2px solid #0a3f94; background:#fff; color:#0a3f94; touch-action:manipulation; }
+  #doors #btnFind { background:#0a3f94; color:#fff; }
+  #doors ul { list-style:none; margin:10px 0 0; padding:0; } #doors li { margin:0 0 10px; }
+  #doors .door { display:block; width:100%; text-align:left; font-weight:400; border-color:#4b5560; color:#1b1f24; overflow-wrap:anywhere; }
+  #doors :focus-visible, #card :focus-visible, #mapWrap > :focus-visible { outline:4px solid #0a5bd3; outline-offset:2px; }
+  #doors h1:focus, #doors h2:focus { outline:none; }
+  #credits { position:absolute; z-index:999; right:0; bottom:0; padding:2px 6px calc(2px + env(safe-area-inset-bottom)); background:#fff; font:12px/24px -apple-system, system-ui, sans-serif; }
+  #credits a { color:#1b1f24; margin-left:8px; display:inline-block; min-height:24px; }
 </style>
 </head>
 <body>
-<div id="mapScreen">
-  <a id="btnInstr" href="#instructions">Instructions</a>
-  <button id="btnDevice">Waychain</button>
-  <h1 id="srIntro" class="sr" tabindex="-1">Doors near you, within 800 metres, nearest first.</h1>
-  <p class="sr">Swipe right to go through them. Each one says its distance and direction.</p>
-  <p class="sr">Double-tap a door, then double-tap again to start guiding.</p>
-  <div id="srList"></div>
-  <button id="btnLocate" aria-label="Go to my location"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></button>
-  <button id="btnSettings" aria-label="Settings and export">⚙︎</button>
+<main id="mapScreen">
+  <div id="flow">
+    <div id="doors">
+      <h1 id="findTitle" tabindex="-1">Search doors</h1>
+      <form id="findForm" action="#" novalidate>
+        <label for="findBox">Shop or place name</label>
+        <input id="findBox" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        <div class="row"><button type="submit" id="btnFind">Search</button><button type="button" id="btnClear">Clear search</button></div>
+      </form>
+      <p id="findMsg" hidden></p>
+      <h2 id="findCount" tabindex="-1" hidden></h2>
+      <p id="findNote" hidden></p>
+      <ul id="findList" role="list" hidden></ul>
+      <h2>Nearby doors</h2>
+      <button type="button" id="btnRefresh">Refresh</button>
+      <p id="nearMsg">Finding your position. The doors near you will be listed here.</p>
+      <ul id="nearList" role="list" hidden></ul>
+      <button type="button" id="btnMore" hidden>Show more</button>
+    </div>
+    <div id="mapWrap">
+      <h2 class="sr">Map</h2>
+      <a id="btnInstr" href="#instructions">Instructions</a>
+      <button id="btnSettings" aria-label="Settings and export"><span aria-hidden="true">⚙︎</span></button>
+      <button id="btnDevice">Waychain</button>
+      <button id="btnLocate" aria-label="Go to my location"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/></svg></button>
+      <div id="map" aria-hidden="true"></div>
+      <div id="credits"><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a><a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
+    </div>
+  </div>
   <div id="card" role="dialog" aria-modal="true" aria-labelledby="cName">
     <button id="cClose" aria-label="Close">×</button>
     <h2 id="cName"></h2>
@@ -148,8 +187,7 @@
       <button id="sClose">Close</button>
     </div>
   </div>
-  <div id="map" aria-hidden="true"></div>
-</div>
+</main>
 <div id="instr" role="dialog" aria-modal="true" aria-labelledby="instrTitle">
   <div class="page">
     <button class="instrClose" id="instrTop">Close</button>
@@ -166,8 +204,10 @@
     <h2>Choosing a door</h2>
     <ul>
       <li>Doors are chosen on the map page.</li>
-      <li>Tap a red dot, then press Guide.</li>
-      <li>With VoiceOver, swipe right through the list of doors, nearest first. Double-tap a door, then double-tap again to start guiding.</li>
+      <li>Search for a shop or place by name, or choose one from Nearby doors. The nearest come first.</li>
+      <li>Choose a door, then press Guide. You can also tap a red dot on the map, then press Guide.</li>
+      <li>With VoiceOver, swipe right from the top of the page: search comes first, then nearby doors. Double-tap a door, then double-tap again to start guiding.</li>
+      <li>Nearby doors are the ones within 200 metres. The list only changes when you press Refresh.</li>
       <li>If no doors are listed, the page tells you why. Usually location is off.</li>
     </ul>
     <h2>Following the sounds</h2>
@@ -332,6 +372,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=29"></script>
+<script src="waychain.js?v=30"></script>
 </body>
 </html>
