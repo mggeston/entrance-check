@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-34";
+const BUILD = "device-36";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -142,7 +142,7 @@ function bump(t, pk) {
 }
 function onMotion(e) {
   const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
-  S.lastMotionT = Date.now();
+  motionSeen();
   S.motionOK = true; yawIn(e, Date.now());
   const t = Date.now(), m = Math.hypot(a.x, a.y, a.z);
   if (SD.prevT && t - SD.prevT > 250) { SD.lost += t - SD.prevT; if (t - SD.prevT > 400) rec("frz", [t, t - SD.prevT]); }
@@ -159,6 +159,25 @@ function onMotion(e) {
     if (SD.s > SD.valley + hyst) { SD.up = true; SD.peak = SD.s; }
   }
 }
+// ---------------------------------------------------------------- the start, before any motion data (device-36)
+// Until the first motion reading arrives, steps can't be counted, so the position simply follows GPS and claims GPS's own error. Then tracking
+// begins from the latest good GPS position. Later pauses and hidden pages change nothing here: they are only recorded for the export.
+// Recorded: gps_only, motion_start, motion_stopped, motion_back, restart_from_gps, page_hidden, page_back.
+const MO = { on: false, live: false, good: null, refix: false, hidT: 0 };      // on = motion has started; good = the latest GPS reading of 40 m or better
+const drift = t => Math.min(100, 1.4 * Math.max(0, (Date.now() - t) / 1000 - 10));      // metres you may have walked since a reading that is over 10 s old
+const gpsAge = () => MO.good ? Math.round((Date.now() - MO.good.t) / 1000) : null;
+function motionCheck() { if (MO.live && !motionLive()) { MO.live = false; locLog("motion_stopped", { gps_age_s: gpsAge() }); } }
+function motionSeen() {      // a motion reading has arrived
+  motionCheck(); S.lastMotionT = Date.now(); if (MO.live) return; MO.live = true;
+  if (MO.on) { locLog("motion_back", { gps_age_s: gpsAge() }); return; }
+  const g = MO.good, had = PF.ready(); MO.on = true;
+  if (had && g) { const [x, y] = ll2xy(g.lat, g.lon); MO.refix = Date.now() - g.t > 10000; PF.init(x, y, Math.max(g.acc, 10) + drift(g.t), "motion_start: from GPS"); PF.lastGpsUse = 0; }
+  locLog("motion_start", { from: !had ? "the next GPS reading" : g ? "GPS" : "the door just confirmed", gps_acc_m: g ? Math.round(g.acc) : null, gps_age_s: gpsAge() });
+}
+setInterval(motionCheck, 500);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") { MO.hidT = Date.now(); locLog("page_hidden", G.active ? "guiding" : ""); }
+  else if (MO.hidT) { locLog("page_back", { away_s: Math.round((Date.now() - MO.hidT) / 1000) }); MO.hidT = 0; } });
 // ---------------------------------------------------------------- no-compass mode
 // GPS gives three things: position (often 5-15 m out near buildings), speed and direction of travel.
 // Speed and direction come from the Doppler shift of the satellite signals, which stays accurate (about
@@ -184,7 +203,7 @@ function gpsMotion(g) {
     if (s) { let d = norm180(h - s.brg); const along = Math.abs(d) < 90 ? s.brg : (s.brg + 180) % 360; if (Math.abs(norm180(h - along)) < 35) h = along; }
     setVirtualHeading(h, "GPS direction of travel");
   } else h = S.heading;
-  if (!motionLive()) {
+  if (MO.on && !motionLive()) {      // before the first motion data, the position follows GPS itself instead
     const len = spd * dt; rec("gmove", [g.t, +len.toFixed(2), Math.round(h)]);
     PF.step(h, len); stepHeads.push(h); if (stepHeads.length > 12) stepHeads.shift();
   }
@@ -266,8 +285,9 @@ function cornerCheck() {
 
 const PF = {
   P: null, stepsSinceReset: 0, lastReset: null, lastGpsUse: 0,
+  raw: null,      // set while GPS is followed directly: the position itself, its claimed error and its time
   init(x, y, sd, why, biasSd = 0) {
-    this.far = this.farGap = 0;
+    this.far = this.farGap = 0; this.raw = null; if (/^at_door/.test(why)) { MO.good = null; MO.refix = false; }      // a door you just confirmed is newer than any GPS reading so far
     // biasSd > 0 when we start from a known place (a door): then the GPS offset can be learnt from the walk
     stepLog.length = 0; this.lastTurnStep = -99;
     this.P = [];
@@ -279,9 +299,18 @@ const PF = {
     this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0]; this.lastReset = { t: Date.now(), why }; logEv("reset", why);
   },
   ready() { return !!this.P; },
+  follow(g) {
+    const [x, y] = ll2xy(g.lat, g.lon), acc = Math.max(g.acc, 5), P = []; if (!this.P) locLog("gps_only", { why: "no motion data yet" });
+    for (let i = 0; i < N; i++) P.push({ x: x + gauss() * acc / Math.SQRT2, y: y + gauss() * acc / Math.SQRT2, hb: 0, s: 1, bx: 0, by: 0, w: 1 / N });
+    this.P = P; this.raw = { x, y, acc, t: g.t }; this.far = this.farGap = 0; stepLog.length = 0; this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0];
+    this.lastReset = { t: g.t, why: "following GPS: no motion data" }; rec("est", [Date.now(), +x.toFixed(2), +y.toFixed(2), +acc.toFixed(2)]);
+  },
   gps(g) {
     if (g.acc > 40) return;
+    MO.good = g; if (!MO.on) { this.follow(g); return; }
     const [x, y] = ll2xy(g.lat, g.lon);
+    if (this.P && MO.refix) { const e = this.est(); MO.refix = false; this.init(x, y, Math.max(g.acc, 10), "restart_from_gps");      // the GPS reading motion started from was old: begin again from a fresh one
+      locLog("restart_from_gps", { moved_m: +Math.hypot(e.x - x, e.y - y).toFixed(1), gps_acc_m: Math.round(g.acc) }); return; }
     if (!this.P) { this.init(x, y, Math.max(g.acc, 10), "first_gps"); return; }
     if (g.t - this.lastGpsUse < 2500) return;  // GPS errors are correlated; don't let repeated fixes overwhelm the steps
     this.lastGpsUse = g.t;
@@ -295,7 +324,7 @@ const PF = {
       this.P.forEach((p, i) => { if (i >= n) { p.w *= 0.7 / keep; return; }
         let k = 0; do { p.x = x + gauss() * s0; p.y = y + gauss() * s0; k++; } while (inBuilding(p.x, p.y) && k < 20);
         p.hb = gauss() * 8; p.s = 1 + gauss() * 0.12; p.bx = p.by = 0; p.w = 0.3 / n; });
-      stepLog.length = 0; this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0]; this.lastReset = { t: Date.now(), why: "lost: some guesses restarted from GPS" }; logEv("reset_lost", +gap.toFixed(1));
+      stepLog.length = 0; this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0]; this.lastReset = { t: Date.now(), why: "lost: some guesses restarted from GPS" }; logEv("reset_lost", { gap_m: +gap.toFixed(1), claimed_m: +m0.sd.toFixed(1), gps_acc_m: Math.round(g.acc) });
     }
     this.P.forEach(p => { p.bx += gauss() * 0.4; p.by += gauss() * 0.4;
       const d2 = (p.x + p.bx - x) ** 2 + (p.y + p.by - y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) ** 0.15 + 1e-6; });
@@ -358,6 +387,7 @@ const PF = {
     this.Dused = [s * this.U[0], s * this.U[1]]; this.norm();
   },
   est() {
+    if (this.raw && !MO.on) return { x: this.raw.x, y: this.raw.y, sd: this.raw.acc + drift(this.raw.t), gps_bias: [0, 0] };
     let x = 0, y = 0; for (const p of this.P) { x += p.w * p.x; y += p.w * p.y; }
     let v = 0, bx = 0, by = 0; for (const p of this.P) { v += p.w * ((p.x - x) ** 2 + (p.y - y) ** 2); bx += p.w * (p.bx || 0); by += p.w * (p.by || 0); }
     return { x, y, sd: Math.max(Math.sqrt(v), (this.farGap || 0) / 2), gps_bias: [bx, by] };
@@ -743,7 +773,7 @@ function onGps(p) {
   const t = Date.now(), c = p.coords;
   S.gps = { t, lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, hdg: c.heading };
   rec("gps", [t, +c.latitude.toFixed(7), +c.longitude.toFixed(7), Math.round(c.accuracy * 10) / 10, c.speed == null ? null : +c.speed.toFixed(2), c.heading == null ? null : Math.round(c.heading)]);
-  if (GD) { gpsMotion(S.gps); PF.gps(S.gps); }
+  motionCheck(); if (GD) { gpsMotion(S.gps); PF.gps(S.gps); }
 }
 function onStep(t) {
   S.steps++; rec("step", t); stepTimes.push(t); if (stepTimes.length > 30) stepTimes.shift();
@@ -779,7 +809,7 @@ setTimeout(() => { const h = $("mapTitle"); if (h) h.focus({ preventScroll: true
 // first tap anywhere unlocks sound and asks for compass and motion
 document.addEventListener("click", function firstTap() { document.removeEventListener("click", firstTap, true); startSensors(); }, true);
 async function keepAwake() { try { if ("wakeLock" in navigator && !(S.wake && !S.wake.released)) S.wake = await navigator.wakeLock.request("screen"); } catch (e) {} }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (G.active) keepAwake(); } else if (G.active) logEv("page_hidden", ""); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && G.active) keepAwake(); });
 // ---- location: ask for it, say plainly why it is missing, and ask again when that can help (device-22)
 // state: waiting (asked, nothing back yet) | ok | blocked (refused or switched off) | slow (allowed, but no position found yet)
 const LOC = { state: "waiting", asked: 0, id: null, gen: 0, tries: 0 }, EARLY = [];
