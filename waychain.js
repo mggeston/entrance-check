@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-41";
+const BUILD = "device-42";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -577,7 +577,8 @@ function facingCheck(door, e) {
 // To the user nothing changes: "Guiding to X, N metres", ticks, distances, arrival. Inside, the ticks point at a spot a few metres ahead
 // on the route (a silent waypoint), never back to one already passed. The route chooses where the tone points; it is never used to
 // move the position. The only new speech: before a road the ticks stop and it says what is there.
-const TURN_SPEECH = false;      // turn announcements are built but switched off (user, 21 Dec 2026)
+const TURN_SPEECH = true;       // turns are announced early, once each, by speech only (user, 22 Dec 2026)
+const TURN_AHEAD = 10;          // metres before the turn
 const NET_POS = false;          // true = the walking map also counts as evidence of where you are (device-24 did this; it adds overconfidence)
 const LOOK = 6;                 // metres ahead on the route that the ticks point at
 let NW = null;
@@ -642,6 +643,13 @@ function placeName(R, s, end) {   // what the leg after a turn is called (used o
 }
 function ptSeg(x, y, a, b) { const vx = b[0] - a[0], vy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / (vx * vx + vy * vy || 1))); return Math.hypot(a[0] + t * vx - x, a[1] + t * vy - y); }
 const KINDS = { controlled: "controlled crossing", zebra: "zebra crossing", uncontrolled: "uncontrolled crossing", unmarked: "unmarked crossing", marked: "marked crossing", unknown: "crossing", path: "crossing" };   // only what OpenStreetMap records
+// Turns on the route: the way over the 6 m before a spot against the way over the 6 m after it, 50 degrees or more (less is a bend you just follow). Turns that belong to
+// crossing a road are left out: the road message covers that spot.
+function findTurns(R, X) {
+  const ch = [], T = []; for (let s = 3; s < R.len - 4; s += 0.5) { const p = R.at(s), u = R.at(s - 6), v = R.at(s + 6); ch.push([s, norm180(bearing(...p, ...v) - bearing(...u, ...p))]); }
+  for (const c of [...ch].sort((p, q) => Math.abs(q[1]) - Math.abs(p[1]))) { if (Math.abs(c[1]) < 50) break; if (T.every(q => Math.abs(q[0] - c[0]) > 7)) T.push(c); }
+  return T.sort((p, q) => p[0] - q[0]).map(c => ({ s: c[0], side: c[1] < 0 ? "left" : "right", deg: Math.round(c[1]), at: R.at(c[0]), road: X.some(z => c[0] >= z.s0 - 6 && c[0] <= z.s1 + 6) }));
+}
 function planRoute(d, x, y) {
   if (!NW || NW.ak !== GUIDE_AREA) return null;
   const a = snapWalk(x, y), t = NW.doorAt[d.id], b = t && cellAt(t[0], t[1]) ? t : snapWalk(d.x + d.info.out[0] * 1.5, d.y + d.info.out[1] * 1.5, 12); if (!a || !b) return null;
@@ -663,13 +671,10 @@ function planRoute(d, x, y) {
       if (!road && !(c && c.road && /Road|Street|Hill|Way|Lane|Avenue|Close/.test(c.road) && streetNear(m[0], m[1], 8, true))) return [];     // a crossing over a lane only
       return [{ s0: a ? sAt(C[a]) : e0, s1: b < C.length - 1 ? sAt(C[b]) : e1, c, road: c && c.road || st && st.name || null }]; }); });
   const L = [];
-  if (TURN_SPEECH) { const T = [], ch = []; for (let s = 3; s < len - 2; s += 0.5) { const p = R.at(s), u = R.at(s - 6), v = R.at(s + 6); ch.push([s, norm180(bearing(...p, ...v) - bearing(...u, ...p))]); }
-    for (const c of [...ch].sort((p, q) => Math.abs(q[1]) - Math.abs(p[1]))) { if (Math.abs(c[1]) < 40) break; if (T.every(q => Math.abs(q[0] - c[0]) > 7)) T.push(c); }
-    T.forEach(q => { if (!X.some(z => q[0] >= z.s0 - 6 && q[0] <= z.s1 + 6)) L.push({ kind: "turn", side: q[1] < 0 ? "left" : "right", deg: q[1], s: q[0] }); }); }
+  R.turns = TURN_SPEECH ? findTurns(R, X) : [];      // kept apart from the stages: they never change where the tone points
   X.forEach(z => L.push({ kind: "cross", s: z.s0, s0: z.s0, s1: z.s1, crossing: z.c, road: z.road }));
   L.sort((p, q) => p.s - q.s); L.push({ kind: "door", s: len });
-  L.forEach((q, i) => { if (q.kind === "turn") q.onto = placeName(R, q.s, L[i + 1].s); });
-  R.stages = L; R.i = 0; R.turns = L.filter(q => q.kind === "turn").length; return R;
+  R.stages = L; R.i = 0; return R;
 }
 // what is said before a road or crossing (the ticks stop first). Never when to cross, never that it is safe.
 function crossWords(q) {
@@ -692,7 +697,16 @@ const HH = []; setInterval(() => { if (S.heading != null) { HH.push([Date.now(),
 function hasTurned(w) { const y = yawSince(w.t - 2500), need = Math.max(40, Math.abs(w.deg) * 0.55), k = w.side === "left" ? -1 : 1; if (y != null) return y * k >= need;
   const o = HH.find(v => v[0] >= w.t - 2500); return !!o && S.heading != null && norm180(S.heading - o[1]) * k >= need; }
 const walkSpeed = () => { const c = cadence(); return c ? c * strideNow() : 1.1; };
-function sayTurn(side, again, pt) { logEv("turn_instruction", { side, again: !!again, at: pt && pt.map(v => +v.toFixed(1)) }); if (TURN_SPEECH) say(side === "left" ? "Turn left" : "Turn right", true); }
+// said once per turn, also when the route is planned again: a turn the same way within 12 m of one already said is the same turn
+function turnCue(R, err) {
+  if (SPEAKING || G.unclear || R.off >= Math.max(6, 2 * err)) return;
+  const q = R.turns.find(q => !q.done && !q.road && q.s > R.sp - 1); if (!q || q.s - R.sp > TURN_AHEAD) return;
+  // left and right only make sense when you face along the route: wait until you do
+  if (S.heading != null && Math.abs(norm180(bearing(...R.at(Math.max(0, R.sp - 2)), ...R.at(Math.min(q.s, R.sp + 4))) - S.heading)) > 60) return; q.done = true;
+  const old = (G.turnsSaid = G.turnsSaid || []).some(o => o.side === q.side && Math.hypot(o.at[0] - q.at[0], o.at[1] - q.at[1]) < 12), m = q.s - R.sp;
+  logEv(old ? "turn_said_before" : "turn_said", { side: q.side, deg: q.deg, ahead_m: +m.toFixed(1), at: q.at.map(v => +v.toFixed(1)), err_m: +err.toFixed(1), unsure: !!G.unsure }); if (old) return;
+  G.turnsSaid.push(q); const w = q.side === "left" ? "Left" : "Right"; say(m < 3 ? `${w} turn now.` : `${w} turn in ${spoken(m)}.`, false);
+}
 function nextStage() { const R = G.R; if (R.i < R.stages.length - 1) R.i++; logEv("stage", { stage: R.i, kind: R.stages[R.i].kind }); }
 // Which side of a road the position guesses are on, compared with the route: null = can't tell yet
 function otherSide(e, p) { let o = 0, w = 0, ox = 0, oy = 0; const n = PF.P.length; for (let k = 0; k < n; k += 5) { const q = PF.P[k]; w += q.w; if (roadBetween([q.x, q.y], p)) { o += q.w; ox += q.w * q.x; oy += q.w * q.y; } } return { f: w ? o / w : 0, x: o ? ox / o : e.x, y: o ? oy / o : e.y }; }
@@ -724,8 +738,6 @@ function routeCue(e) {
   if (!G.told) announceRoute(true);
   // left the route: plan again from where you are (never pull you back to it)
   if (!G.unsure && R.off > Math.max(9, 2 * err)) { if (!G.offT) G.offT = now; if (now - G.offT > 4000) { G.offT = 0; replan(e, "off the route"); return routeAim(e, G.R.stages[G.R.i]); } } else G.offT = 0;
-  // the turn just passed: only watched if turn announcements are on
-  if (TURN_SPEECH && q.kind === "turn" && R.s >= q.s) { sayTurn(q.side, false, R.at(q.s)); nextStage(); q = R.stages[R.i]; }
   if (q.kind === "cross") {        // a road to cross ahead: ticks stop and it says what is there
     const ahead = q.s0 - R.sp;
     if (ahead <= Math.max(5, err + 2) && R.off < Math.max(6, 2 * err)) {
@@ -733,6 +745,7 @@ function routeCue(e) {
       G.unclear = false; G.quiet = { steps: S.steps, s0: q.s0, s1: q.s1, road: q.road, approach: Math.max(0, ahead) }; return { quiet: true, dist: 0, total: R.len - R.sp };
     }
   }
+  if (TURN_SPEECH) turnCue(R, err);
   return G.unsure ? sideAim(e, q) : (G.unclear = false, routeAim(e, q));
 }
 // The way along the route from a spot: the route's own direction, or straight to its end when that is close. Never past a kerb still to be announced.
