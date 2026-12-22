@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-38";
+const BUILD = "device-39";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
