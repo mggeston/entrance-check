@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-42";
+const BUILD = "device-43";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -714,6 +714,26 @@ function replan(e, why, x = e.x, y = e.y) {      // a new route from where you a
   const now = Date.now(); if (G.replanT && now - G.replanT < 6000) return; G.replanT = now; const R = planRoute(G.door, x, y); logEv("route", { why, found: !!R, metres: R && Math.round(R.len), stages: R && R.stages.map(stageGoalFor) }); if (!R) return;
   G.R = R; G.turn = null;      // what was already said stays said
 }
+// ---- is that road really being crossed? The position can drift over a road; only steps taken across it count as crossing
+const STEPS = [], CROSS_ERR = 12, HOLD_STEPS = 25;
+const roadWay = (x, y) => { const g = streetNear(x, y, 30, true); return g ? g.brg : null; };
+function walkedOver(x, y, ox, oy) {      // metres walked towards the far side (within 45 degrees of straight across) in the last 25 s: enough to have crossed?
+  const b = roadWay(x, y); if (b == null) return true; const n = [90, -90].map(k => b + k).sort((p, q) => Math.abs(norm180(p - bearing(x, y, ox, oy))) - Math.abs(norm180(q - bearing(x, y, ox, oy))))[0], now = Date.now();
+  let m = 0; for (const s of STEPS) if (now - s[0] < 25000 && Math.abs(norm180(s[1] - n)) < 45) m += s[2]; return m >= 4;
+}
+function alongNotOver(w) {      // the last 8 steps, after the kerb should have been reached, all went along the road instead of over it
+  const a = STEPS.slice(-8), R = G.R; if (a.length < 8 || a[0][3] <= w.steps + (w.approach + 3) / strideNow()) return false;
+  const b = bearing(...R.at(w.s0), ...R.at(w.s1)); return a.every(s => { const d = Math.abs(norm180(s[1] - b)); return d > 55 && d < 125; });
+}
+function roadNearby(why, x) { const now = Date.now(), k = x.road || "road"; G.nearbyT = G.nearbyT || {}; const again = now - (G.nearbyT[k] || 0) < 30000; logEv(again ? "crossing_general_repeat" : "crossing_general", Object.assign({ why }, x)); if (again) return; G.nearbyT[k] = now; say("Road nearby.", true); }
+// a road dropped from the route by drift: while your own last steps go across it, the ticks pause as at any crossing (for 15 m at most)
+function overDropped(e, err) {
+  const z = G.dropped; if (!z) return false; if (Math.hypot(z.at[0] - e.x, z.at[1] - e.y) > Math.max(20, err + 12)) { z.n = 0; return false; }
+  const b = roadWay(...z.at), a = STEPS.slice(-3); if (b == null || a.length < 3) return false;
+  const over = a.every(s => { const d = Math.abs(norm180(s[1] - b)); return d > 45 && d < 135; }); if (!over) { z.n = 0; return false; }
+  if (!z.n) { z.n = S.steps; roadNearby("walking over", { road: z.road }); logEv("dropped_pause", { road: z.road }); } return (S.steps - z.n) * strideNow() < 15;
+}
+const inDoubt = () => G.doubt != null && S.steps - G.doubt < HOLD_STEPS;
 const stageGoalFor = q => q.kind === "door" ? "door" : stageGoal(q);
 const posErr = e => Math.max(1.5 * e.sd, 4);   // replay of the 8 walks (21 Dec): the real error was a median 2.9 times the app's own spread, so allow three times it, and never under 4 m
 // called ten times a second while guiding: where to point, how far, and what to say
@@ -730,22 +750,36 @@ function routeCue(e) {
     const w = G.quiet, walked = (S.steps - w.steps) * strideNow(), f0 = R.at(w.s1), need = w.approach + (w.s1 - w.s0) * 0.6;
     const over = walked >= need && (R.sp >= w.s1 + 1 || !roadBetween([e.x, e.y], f0) && Math.hypot(e.x - f0[0], e.y - f0[1]) < 4 + err);
     if (!over && walked > need + (w.s1 - w.s0) * 1.5 + 10) { G.quiet = null; logEv("crossing_unclear", { road: w.road }); G.replanT = 0; replan(e, "crossing not finished"); return routeAim(e, G.R.stages[G.R.i]); }
+    if (!over && alongNotOver(w)) { G.quiet = null; G.doubt = G.notTaken = S.steps; nextTick = 0; logEv("crossing_not_taken", { road: w.road }); G.replanT = 0; replan(e, "walking along the road"); return routeAim(e, G.R.stages[G.R.i]); }
     if (!over) return { quiet: true, dist: 0, total: R.len - R.sp };
     G.quiet = null; logEv("crossed", { road: w.road, steps: S.steps - w.steps }); R.s = Math.max(R.s, w.s1); nextStage(); nextTick = 0; q = R.stages[R.i];    // the route is not used to move the position
   }
   // either side of a road: keep both until one is clearly right
-  if (now - (G.sideT || 0) > 1000) { G.sideT = now; const o = otherSide(e, R.at(Math.min(R.len, R.sp + 2))); const u = G.unsure ? o.f > 0.2 && o.f < 0.85 : o.f > 0.35 && o.f < 0.85; G.sideN = o.f >= 0.8 ? (G.sideN || 0) + 1 : 0; if (u !== !!G.unsure) logEv("which_pavement", u ? "not sure" : "clear"); G.unsure = u; G.side = u ? o : null; if (G.sideN >= 5) { G.sideN = 0; replan(e, "other side of the road", o.x, o.y); return routeAim(e, G.R.stages[G.R.i]); } }
+  if (now - (G.sideT || 0) > 1000) { G.sideT = now; const o = otherSide(e, R.at(Math.min(R.len, R.sp + 2))); const u = G.unsure ? o.f > 0.2 && o.f < 0.85 : o.f > 0.35 && o.f < 0.85; G.sideN = o.f >= 0.8 ? (G.sideN || 0) + 1 : 0; if (u !== !!G.unsure) logEv("which_pavement", u ? "not sure" : "clear"); G.unsure = u; G.side = u ? o : null; if (o.f < 0.35) G.held = null;
+    if (G.sideN >= 5) { G.sideN = 0; const n = R.at(R.sp), over = walkedOver(n[0], n[1], o.x, o.y);
+      if (!over && G.held == null) { G.held = S.steps; logEv("route_side_held", { share: +o.f.toFixed(2) }); }      // the position moved over the road but the person did not: keep the route
+      if (over || S.steps - G.held >= HOLD_STEPS) { if (!over) G.doubt = S.steps; const z = R.stages.slice(R.i).find(z => z.kind === "cross"); if (z) G.dropped = { at: R.at(z.s0), road: z.road }; G.held = null; replan(e, "other side of the road", o.x, o.y); return routeAim(e, G.R.stages[G.R.i]); } } }
   if (!G.told) announceRoute(true);
+  if (G.dropped && Math.hypot(G.dropped.at[0] - e.x, G.dropped.at[1] - e.y) < Math.max(10, err + 4)) { if (!G.dropped.said) { G.dropped.said = true; roadNearby("dropped", { road: G.dropped.road }); } }
+  if ((G.pausing = overDropped(e, err))) return { quiet: true, dist: 0, total: R.len - R.sp };
   // left the route: plan again from where you are (never pull you back to it)
-  if (!G.unsure && R.off > Math.max(9, 2 * err)) { if (!G.offT) G.offT = now; if (now - G.offT > 4000) { G.offT = 0; replan(e, "off the route"); return routeAim(e, G.R.stages[G.R.i]); } } else G.offT = 0;
+  if (!G.unsure && G.held == null && R.off > Math.max(9, 2 * err)) { if (!G.offT) G.offT = now; if (now - G.offT > 4000) { G.offT = 0; replan(e, "off the route"); return routeAim(e, G.R.stages[G.R.i]); } } else G.offT = 0;
   if (q.kind === "cross") {        // a road to cross ahead: ticks stop and it says what is there
-    const ahead = q.s0 - R.sp;
-    if (ahead <= Math.max(5, err + 2) && R.off < Math.max(6, 2 * err)) {
+    const ahead = q.s0 - R.sp, sure = err <= CROSS_ERR && !inDoubt() && G.held == null && (!G.unsure || ahead <= 5) && R.sp < q.s1 + 1, near = R.off < Math.max(6, 2 * err);
+    if (R.sp >= q.s1 + 1 && !roadBetween([e.x, e.y], R.at(q.s1 + 1))) {      // already behind: never announced as ahead
+      logEv("crossing_passed", { road: q.road, ahead_m: +ahead.toFixed(1) }); roadNearby("passed", { road: q.road }); nextStage(); return routeAim(e, R.stages[R.i]); }
+    if (!sure && near && ahead <= Math.min(25, Math.max(5, err + 2))) {
+      if (!q.warned) { q.warned = true; roadNearby(R.sp >= q.s1 + 1 ? "behind" : "not sure", { road: q.road, ahead_m: +ahead.toFixed(1), err_m: +err.toFixed(1) }); }
+      // at the kerb by its own reckoning: the ticks pause here too, unless you have just walked past this road without crossing
+      if (ahead <= 5 && R.sp < q.s1 + 1 && !(S.steps - G.notTaken < HOLD_STEPS)) { logEv("kerb_general", { road: q.road }); G.unclear = false; G.quiet = { steps: S.steps, s0: q.s0, s1: q.s1, road: q.road, approach: Math.max(0, ahead), general: true }; return { quiet: true, dist: 0, total: R.len - R.sp }; }
+    }
+    else if (sure && ahead <= Math.max(5, err + 2) && R.off < Math.max(6, 2 * err)) {
       logEv("at_kerb", { road: q.road, crossing: q.crossing && q.crossing.id, ahead_m: +ahead.toFixed(1), err_m: +err.toFixed(1) }); say(crossWords(q), true);
       G.unclear = false; G.quiet = { steps: S.steps, s0: q.s0, s1: q.s1, road: q.road, approach: Math.max(0, ahead) }; return { quiet: true, dist: 0, total: R.len - R.sp };
     }
   }
   if (TURN_SPEECH) turnCue(R, err);
+  if (G.held != null) { G.unclear = false; const a = routeAim(e, q); a.brg = wayFrom(...R.at(R.sp), q); a.unsure = true; return a; }
   return G.unsure ? sideAim(e, q) : (G.unclear = false, routeAim(e, q));
 }
 // The way along the route from a spot: the route's own direction, or straight to its end when that is close. Never past a kerb still to be announced.
@@ -783,7 +817,7 @@ function routeAim(e, q) {
 }
 function stageNow() {        // MAIN while guiding: as always (door and distance), except while the ticks are stopped at a road: repeat what is there
   const R = G.R, q = R.stages[R.i]; if (!G.quiet || q.kind === "door") return null;
-  return `${crossWords(q)} ${G.door.name}, ${spoken(R.len - R.sp)}.`;
+  return `${G.quiet.general ? "Road nearby." : crossWords(q)} ${G.door.name}, ${spoken(R.len - R.sp)}.`;
 }
 
 // ================================================================ stride (no calibration, never from GPS)
@@ -809,7 +843,7 @@ function onGps(p) {
 function onStep(t) {
   S.steps++; rec("step", t); stepTimes.push(t); if (stepTimes.length > 30) stepTimes.shift();
   if (S.heading == null || !GD) return;
-  PF.step(S.heading);
+  PF.step(S.heading); STEPS.push([t, S.heading, strideNow(), S.steps]); if (STEPS.length > 80) STEPS.shift();
   stepHeads.push(S.heading); if (stepHeads.length > 12) stepHeads.shift();
   learnCompass(); cornerCheck();
 }
@@ -1051,7 +1085,7 @@ function tickLoop() {
     lastTickT = now; nextTick += tickGap(near);
   }
   const band = dist > 20 ? 99 : dist > 10 ? 20 : dist > 5 ? 10 : 5;
-  if (G.lastBand == null) G.lastBand = band; else if (band < G.lastBand) { G.lastBand = band; say(`${d.name}, ${Math.round(dist)} metres.`, false); }   // distance along the route
+  if (G.lastBand == null) G.lastBand = band; else if (band < G.lastBand) { G.lastBand = band; if (DEV.state !== "pick") say(`${d.name}, ${Math.round(dist)} metres.`, false); }   // distance along the route
   if (Q && (!Q.last || Q.unsure)) return;    // a road still to cross, or not sure which side of it you are: no arrival yet
   // arrival: within 1.5 m, or you got within 3 m and are now walking away from it (you've reached and passed it)
   if (!G.arrived && moved) {
