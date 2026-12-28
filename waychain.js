@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-45";
+const BUILD = "device-46";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -678,9 +678,11 @@ function planRoute(d, x, y) {
   R.stages = L; R.i = 0; return R;
 }
 const stageGoal = q => q.kind === "door" ? G.door.name : q.kind === "turn" ? `${q.side} turn ${q.onto}` : q.crossing ? `${q.road ? q.road + " " : ""}${KINDS[q.crossing.kind] || "crossing"}` : `the kerb${q.road ? " on " + q.road : ""}`;
+const inIt = d => d.info && d.info.inside, guidingTo = d => inIt(d) ? `${d.name} is in ${inIt(d)}. Guiding to the door of ${inIt(d)}` : `Guiding to ${d.name}`, arrivedAt = d => inIt(d) ? `You've arrived at the door of ${inIt(d)}. ${d.name} is inside.` : `You've arrived at ${d.name}.`;      // a shop inside another building
+const doorNote = d => d.info && d.info.note ? " " + d.info.note : "";      // something to know about this door, e.g. "The door is up the stairs."
 function announceRoute(first) {     // only at the start: door, distance, and the road if it is (or may be) across one
   const R = G.R; logEv("stage_announced", { stage: R.i, kind: R.stages[R.i].kind, metres: +(R.len - R.s).toFixed(1) });
-  if (first) { const w = startRoad(); say(`Guiding to ${G.door.name}, ${spoken(R.len - R.s)}.${w}`, true); if (w) G.roadTalk = Date.now() + 6000 + (w.length + 40) * 70; } G.told = true;
+  if (first) { const w = startRoad(); say(`${guidingTo(G.door)}, ${spoken(R.len - R.s)}.${doorNote(G.door)}${w}`, true); if (w) G.roadTalk = Date.now() + 6000 + (w.length + 40) * 70; } G.told = true;
 }
 // ---- turning: the gyroscope says how far you have turned (right is +); the compass stands in if there is no gyroscope
 const YAW = []; let yawSum = 0, yawT = 0, yawLog = 0;
@@ -1080,7 +1082,7 @@ const replanLate = () => logEv("route", "walking map not ready");
 function intro() {
   const d = G.door, e = PF.est();
   if (!NW || NW.ak !== GUIDE_AREA) replanLate();
-  routeCue(e); if (!G.told) say(`Guiding to ${d.name}, ${spoken(G.R ? G.R.len - G.R.s : Math.hypot(d.x - e.x, d.y - e.y))}.`, true);
+  routeCue(e); if (!G.told) say(`${guidingTo(d)}, ${spoken(G.R ? G.R.len - G.R.s : Math.hypot(d.x - e.x, d.y - e.y))}.${doorNote(d)}`, true);
 }
 function spokenUpdate() {
   if (!PF.ready()) { say(`${G.door.name}. ` + (LOC.state === "waiting" && !locLate() ? "Still finding your position." : locWords())); return; }
@@ -1111,7 +1113,7 @@ function tickLoop() {
     lastTickT = now; nextTick += tickGap(near);
   }
   const band = dist > 20 ? 99 : dist > 10 ? 20 : dist > 5 ? 10 : 5;
-  if (G.lastBand == null) G.lastBand = band; else if (band < G.lastBand) { G.lastBand = band; if (DEV.state !== "pick" && !R.road && !G.over && !(now < G.roadTalk)) say(`${d.name}, ${Math.round(dist)} metres.`, false); }   // distance along the route
+  if (G.lastBand == null) G.lastBand = band; else if (band < G.lastBand) { G.lastBand = band; if (DEV.state !== "pick" && !R.road && !G.over && !(now < G.roadTalk)) say(`${d.name}, ${Math.round(dist)} metres.${band <= 10 ? doorNote(d) : ""}`, false); }   // distance along the route
   if (Q && (!Q.last || Q.unsure)) return;    // a road still to cross, or not sure which side of it you are: no arrival yet
   // arrival: within 1.5 m, or you got within 3 m and are now walking away from it (you've reached and passed it)
   if (!G.arrived && moved) {
@@ -1121,7 +1123,7 @@ function tickLoop() {
 }
 function arrive(why, e, dist) {
   G.arrived = true; const d = G.door; chime();
-  setTimeout(() => say(`You've arrived at ${d.name}.`, false), 900);
+  setTimeout(() => say(`${arrivedAt(d)}${doorNote(d)}`, false), 900);
   const [la, lo] = xy2ll(e.x, e.y);
   G.att.meta.arrival = { t: new Date().toISOString(), why, est: { x: +e.x.toFixed(2), y: +e.y.toFixed(2), lat: +la.toFixed(7), lon: +lo.toFixed(7), sd: +e.sd.toFixed(2) },
     est_to_map_door_m: +dist.toFixed(2), est_along_m: +alongOf(d, e).toFixed(2), est_out_m: +sideOf(d, e).toFixed(2), heading: S.heading, steps_since_reset: PF.stepsSinceReset,
