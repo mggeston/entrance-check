@@ -41,69 +41,32 @@
   .toast { position:absolute; z-index:1200; left:50%; transform:translateX(-50%); bottom:calc(24px + env(safe-area-inset-bottom)); background:#1b1f24; color:#fff; padding:8px 14px; border-radius:10px; font-size:14px; display:none; max-width:90%; width:max-content; box-sizing:border-box; }
   .toast[aria-hidden] { bottom:calc(124px + env(safe-area-inset-bottom)); font-size:16px; line-height:1.4; max-width:min(90%, 480px); }   /* the longer location message: above the buttons */
 
-  /* ---- the Waychain device ---- */
-  #devScreen { position:absolute; inset:0; z-index:1500; display:none; align-items:center; justify-content:center; background:radial-gradient(circle at 50% 40%, #f7f8f9, #eef0f2 55%, #e2e5e8);
+  /* ---- the guiding page: plain buttons, the same for everyone. They keep their places for the whole walk */
+  #devScreen { position:absolute; inset:0; z-index:1500; display:none; overflow:auto; -webkit-overflow-scrolling:touch; background:#fff; color:#1b1f24;
                touch-action:manipulation; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
-  #devScreen.on { display:flex; }
-  .dev { position:relative; width:min(68vw, 40vh); aspect-ratio:0.7; margin-bottom:12vh; }
-  .shadow { position:absolute; left:8%; right:8%; bottom:-5%; height:9%; border-radius:50%; background:rgba(0,0,0,.28); filter:blur(14px); }
-  .antenna { position:absolute; left:17%; top:-12%; width:12%; height:20%; border-radius:45% 45% 10% 10% / 22% 22% 4% 4%;
-             background:linear-gradient(90deg, #1b1c1e, #3a3d40 40%, #242628 70%, #161718); box-shadow:inset 0 3px 3px rgba(255,255,255,.12); }
-  .collar { position:absolute; left:-8%; right:-8%; bottom:28%; height:12%; border-radius:3px; background:linear-gradient(90deg, #b8901a, #f0c93a 45%, #c99f1c); }
-  .body { position:absolute; inset:0; border-radius:50% / 45%; background:linear-gradient(160deg, #f3cd4a, #e5b824 45%, #c49a14);
-          box-shadow:0 2px 2px rgba(0,0,0,.25), 0 14px 30px rgba(0,0,0,.22); }
-  .face { position:absolute; inset:3.4%; border-radius:50% / 45%; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .5 0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='.35'/></svg>"), radial-gradient(ellipse at 38% 28%, #4a4e52, #36393c 48%, #2b2e31);
-          box-shadow:inset 0 3px 4px rgba(255,255,255,.14), inset 0 -6px 12px rgba(0,0,0,.45); }
-  .seam { position:absolute; inset:2.6%; border-radius:50% / 45%; border:1px solid rgba(0,0,0,.45); box-shadow:0 1px 0 rgba(255,255,255,.06); }
-  .grille { position:absolute; left:39%; top:7.5%; width:22%; height:3.6%; border-radius:99px;
-            background:radial-gradient(circle, #121314 45%, transparent 52%) 0 0 / 5px 5px, #2e3134; box-shadow:inset 0 1px 2px rgba(0,0,0,.7); }
-  .prox { position:absolute; left:64%; top:7.9%; width:5%; height:2.8%; border-radius:50%; background:radial-gradient(ellipse at 40% 35%, #3a3f48, #0d0e10 70%); box-shadow:0 1px 0 rgba(255,255,255,.08); }
-  .led { position:absolute; left:31%; top:7.9%; width:3.4%; aspect-ratio:1; border-radius:50%; background:#1d1f21; box-shadow:inset 0 1px 2px #000; }
-  .led.guiding { background:#2ecc71; box-shadow:0 0 8px #2ecc71; } .led.finding { background:#f2c200; box-shadow:0 0 8px #f2c200; }
-  .led.pick { background:#4da3ff; box-shadow:0 0 8px #4da3ff; } .led.blink { background:#fff; box-shadow:0 0 10px #fff; }
-  .dbtn { position:absolute; border:none; padding:0; background:none; touch-action:manipulation; cursor:pointer; transition:transform .06s ease, filter .06s ease;
-          filter:drop-shadow(0 3px 2px rgba(0,0,0,.55)); }
-  .dbtn.pressed { transform:translateY(2px); filter:drop-shadow(0 1px 1px rgba(0,0,0,.6)) brightness(.92); }
-  .dbtn:focus-visible { outline:3px solid #0a5bd3; outline-offset:6px; border-radius:12px; }
-  .tri { left:37%; width:26%; aspect-ratio:1.1; }
-  .tri::before, .tri::after { content:""; position:absolute; inset:0; }
-  .tri::before { background:#e5b824; }
-  .tri::after { background:linear-gradient(180deg, #4b4f53, #33363a); transform:scale(.8); }
-  #dNext { top:14%; } #dNext::before, #dNext::after { clip-path:polygon(50% 5%, 97% 95%, 3% 95%); } #dNext::after { transform-origin:50% 65%; }
-  #dBack { top:70.5%; } #dBack::before, #dBack::after { clip-path:polygon(3% 5%, 97% 5%, 50% 95%); } #dBack::after { transform-origin:50% 35%; }
-  #dMain { left:26%; top:33.5%; width:48%; aspect-ratio:1; border-radius:50%; background:radial-gradient(circle at 42% 36%, #55595e, #3a3d41 45%, #2a2d30 80%);
-           box-shadow:0 0 0 3px #e5b824, 0 0 0 5px rgba(0,0,0,.35), inset 0 3px 5px rgba(255,255,255,.16), inset 0 -5px 10px rgba(0,0,0,.45); }
-  #dMain::after { content:""; position:absolute; left:45.5%; top:45.5%; width:9%; height:9%; border-radius:50%;
-                  background:radial-gradient(circle at 40% 35%, #8a8e93, #4a4e52); box-shadow:0 2px 2px rgba(0,0,0,.6); }
-  .lug { position:absolute; left:43%; bottom:-3.5%; width:14%; height:6%; border-radius:6px 6px 40% 40%;
-         background:repeating-linear-gradient(90deg, #c9ced3 0 1px, #9fa5ab 1px 2px, #b7bcc1 2px 3px); box-shadow:inset 0 -2px 3px rgba(0,0,0,.35); }
-  .ring { position:absolute; left:44%; bottom:-13%; width:12%; aspect-ratio:1; border-radius:50%; border:4px solid #b9bec4;
-          box-shadow:inset 0 0 0 1px rgba(0,0,0,.25), 0 1px 1px rgba(0,0,0,.3); }
-  .strap { position:absolute; left:46%; bottom:-34%; width:8%; height:23%; border-radius:2px 2px 4px 4px; transform:rotate(4deg); transform-origin:top center;
-           background:repeating-linear-gradient(45deg, #e5b824 0 3px, #cfa31a 3px 5px), #e5b824; box-shadow:0 2px 3px rgba(0,0,0,.25); }
-  #dKeyBtn { position:absolute; top:max(14px, env(safe-area-inset-top)); right:14px; z-index:2; min-width:48px; min-height:48px; padding:0 16px; border-radius:24px;
-             border:2px solid #36393c; background:#fff; color:#1b1d21; font:600 17px/1 -apple-system, system-ui, sans-serif; }
-  #dMapBtn { position:absolute; top:max(14px, env(safe-area-inset-top)); left:14px; z-index:2; min-width:48px; min-height:48px; padding:0 18px; border-radius:24px;
-             border:2px solid #36393c; background:#fff; color:#1b1d21; font:600 17px/1 -apple-system, system-ui, sans-serif; }
-  #dMapBtn[hidden] { display:none; }
-  #dExport { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(18px + env(safe-area-inset-bottom)); z-index:2; min-height:52px; padding:0 22px; border-radius:26px;
-             border:none; background:#1a7f37; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
-  #dExport[hidden] { display:none; }
-  #dKey { position:fixed; inset:0; z-index:2600; display:none; background:rgba(20,22,24,.55); align-items:flex-end; justify-content:center; }
+  #devScreen.on { display:block; }
+  .gp { position:relative; box-sizing:border-box; max-width:560px; min-height:100%; margin:0 auto; display:flex; flex-direction:column; gap:12px;
+        padding:calc(14px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
+  .gp [hidden] { display:none !important; }
+  #gTop { min-height:5.4em; } #gName { margin:0; font-size:1.5em; font-weight:700; line-height:1.2; overflow-wrap:anywhere; } #gState { margin:.25em 0 0; font-size:1.1em; color:#3a434d; }
+  #voMain, #voAsk, #voPick, #voDoors { display:flex; flex-direction:column; gap:12px; } #voMain, #voAsk { flex:1; }
+  .gp h2.big { margin:0; font-size:1.5em; line-height:1.2; } .gp h2:focus { outline:none; }
+  .gb { flex:none; width:100%; min-height:76px; padding:12px 16px; border:none; border-radius:16px; background:#0a3f94; color:#fff; font:inherit; font-size:1.3em; font-weight:700; line-height:1.2; overflow-wrap:anywhere; touch-action:manipulation; }
+  .gb:active { background:#062a66; } .gb:focus-visible { outline:4px solid #f2a900; outline-offset:2px; }
+  .gb.plain { background:#fff; color:#0a3f94; border:3px solid #0a3f94; } .gb.plain:active { background:#e6edf8; }
+  .gb.stop { background:#b3261e; } .gb.stop:active { background:#7d1a15; }
+  #voPick, #voDoors { gap:8px; } #voPick .gb { min-height:62px; padding:8px 14px; font-size:1.15em; }
+  @media (max-height:600px) { #voMain .gb { min-height:62px; } }      /* the smallest phones: all five in view */
+  .gp.done .gb { opacity:.35; }      /* finishing: the buttons no longer do anything */
+  .gb.last { margin-top:auto; }      /* at the bottom, away from the others */
   #dHelp { position:fixed; inset:0; z-index:2600; display:none; background:#fff; color:#1b1d21; overflow:auto; -webkit-overflow-scrolling:touch; }
-  #dKey.open { display:flex; }
   #dHelp.open { display:block; }
-  #dKey .box { background:#fff; color:#1b1d21; width:min(560px, 100%); max-height:88vh; overflow:auto; border-radius:18px 18px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom));
-               font:16px/1.4 -apple-system, system-ui, sans-serif; }
   #dHelp .page { max-width:640px; margin:0 auto; padding:calc(18px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); font:18px/1.5 -apple-system, system-ui, sans-serif; }
-  #dKey h2 { margin:0 0 8px; font-size:22px; } #dKey h3 { margin:16px 0 4px; font-size:17px; }
   #dHelp h2 { margin:0 0 8px; font-size:22px; } #dHelp h3 { margin:16px 0 4px; font-size:17px; }
-  #dKey dl { margin:0; } #dKey dt { font-weight:700; margin-top:8px; } #dKey dd { margin:2px 0 0; }
   #dHelp dl { margin:0; } #dHelp dt { font-weight:700; margin-top:8px; } #dHelp dd { margin:2px 0 0; }
-  #dKey .sw { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
   #dHelp .sw { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
   #dHelp ul { margin:0; padding-left:0; list-style:none; } #dHelp li { margin:10px 0; }   /* no bullets: VoiceOver reads them out */
-  #dKeyClose, #dHelpClose, #dHelpTop { width:100%; min-height:52px; margin-top:16px; border:none; border-radius:12px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
+  #dHelpClose, #dHelpTop { width:100%; min-height:52px; margin-top:16px; border:none; border-radius:12px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
   #btnInstr { position:absolute; z-index:1000; left:50%; transform:translateX(-50%); top:calc(10px + env(safe-area-inset-top)); min-height:48px; padding:0 20px; border-radius:24px; border:1px solid #d9dde3; background:#fff;
               color:#0a4fb8; display:flex; align-items:center; font:600 17px/1 -apple-system, system-ui, sans-serif; text-decoration:underline; box-shadow:0 1px 4px rgba(0,0,0,.2); }
   #instr { position:fixed; inset:0; z-index:1300; display:none; background:#fff; color:#1b1d21; overflow:auto; -webkit-overflow-scrolling:touch; }
@@ -114,18 +77,13 @@
   .instrClose { min-height:52px; padding:0 24px; border:none; border-radius:26px; background:#36393c; color:#fff; font:600 18px/1 -apple-system, system-ui, sans-serif; }
   #instrTop { margin-bottom:18px; }
   .sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
-  /* VoiceOver's own buttons: one under another at the very top, above the Map button, so an iPhone (which also goes by position) reads them in this order */
-  #voMain, #voPick { position:absolute; z-index:3; top:env(safe-area-inset-top); left:14px; }
-  #voMain[hidden], #voPick[hidden] { display:none; }
-  #voMain .sr, #voPick .sr { position:relative; display:block; margin:0 0 1px; }
-  #voMain .sr[hidden] { display:none; }
   /* ---- the magnifying glass, and the doors page it opens (search and nearby doors). Text follows the iPhone's own Larger Text setting */
   /* the ring round a map button that was just pressed */
   .tapped::after { content:""; position:absolute; inset:-8px; border:3px solid #0a5bd3; border-radius:999px; box-shadow:0 0 0 2px #fff, inset 0 0 0 2px #fff; pointer-events:none; animation:ringIn .15s ease-out; }
   .tapped.wait::after { animation:ringIn .15s ease-out, ringWait 1.2s ease-in-out .15s infinite; }
   @keyframes ringIn { from { transform:scale(.85); opacity:0; } } @keyframes ringWait { 50% { opacity:.45; } }
   @media (prefers-reduced-motion:reduce) { .tapped::after, .tapped.wait::after { animation:none; } }
-  @media (pointer:coarse) { @supports (font:-apple-system-body) { #doors, #card, #own { font:-apple-system-body; } } }
+  @media (pointer:coarse) { @supports (font:-apple-system-body) { #doors, #card, #own, #devScreen { font:-apple-system-body; } } }
   #doors, #own { position:fixed; inset:0; z-index:1002; display:none; overflow:auto; -webkit-overflow-scrolling:touch; background:#fff; color:#1b1f24;
            padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
   #own { z-index:1004; } .panel.open { display:block !important; } .panel > div { max-width:640px; margin:0 auto; }
@@ -256,33 +214,19 @@
       <li>A rising chime means you've arrived.</li>
       <li>Before a road, it says which road it is, the type of crossing if known, and which way to go once across. The ticks keep going. They show direction only, never when to cross.</li>
     </ul>
-    <h2>The Waychain page with VoiceOver</h2>
+    <h2>The Waychain page</h2>
     <p>The Waychain page opens when you start guiding. When you stop, you go back to the map.</p>
-    <p>There is a plain button for each action. Swipe right to move through them, and double-tap to press.</p>
+    <p>The name of the door is at the top. Below it are five large buttons, one under another. They stay in the same places while you walk. With VoiceOver, swipe right to move through them, and double-tap to press.</p>
     <ul>
       <li>Where is the door: its name, distance and direction.</li>
       <li>Where am I: which way you're facing, and the roads and corners near you.</li>
-      <li>Stop guiding: ends the guide.</li>
-      <li>I'm at the door: opens a list of the nearest doors. Double-tap the one you're at.</li>
-      <li>Instructions: a short reminder of the sounds and buttons.</li>
-    </ul>
-    <h2>The Waychain page without VoiceOver</h2>
-    <p>The page looks and works like the Waychain device. Its three buttons are Next at the top, Main in the middle and Back at the bottom.</p>
-    <h3>On the way</h3>
-    <ul>
-      <li>Press Main once to hear the door's name, distance and direction.</li>
-      <li>Press Main twice quickly to hear which way the door is, as a clock direction.</li>
-      <li>Press and hold Main for about two seconds to stop guiding.</li>
-    </ul>
-    <h3>When you reach the door</h3>
-    <ul>
-      <li>Press Next three times quickly.</li>
-      <li>Press Next or Back to pick the door you're at.</li>
-      <li>Press Main to save it.</li>
+      <li>I'm at the door: opens a list of the nearest doors. Choose the one you're at.</li>
+      <li>Stop guiding: it asks if you're sure. Press Yes, stop, or Keep guiding.</li>
+      <li>Instructions: at the bottom of the screen. A short reminder of the sounds and buttons.</li>
     </ul>
     <h2>Helping us improve</h2>
     <ul>
-      <li>When you're standing at the real door of a place, use I'm at the door, or press Next three times. This teaches Waychain where doors really are.</li>
+      <li>When you're standing at the real door of a place, press I'm at the door. This teaches Waychain where doors really are.</li>
       <li>Please only do this when you're actually at the door.</li>
       <li>When you've finished, stop guiding. On the map page, press Settings and export, then Export session data, and send us the file.</li>
       <li>The file includes your location during the walk, so only share it with the Waychain team.</li>
@@ -290,81 +234,34 @@
     <button class="instrClose" id="instrEnd">Close</button>
   </div>
 </div>
-<div id="devScreen" aria-hidden="true" aria-label="Waychain device">
-  <div id="voMain">
+<div id="devScreen" aria-hidden="true" aria-label="Waychain">
+  <div class="gp" id="gPage">
     <h2 id="voTitle" class="sr" tabindex="-1">Waychain</h2>
-    <button id="voDoor" class="sr" hidden>Where is the door?</button>
-    <button id="voWhere" class="sr">Where am I?</button>
-    <button id="voStop" class="sr" hidden>Stop guiding</button>
-    <button id="voAt" class="sr" hidden>I'm at the door</button>
-    <button id="voHelp" class="sr" hidden>Instructions</button>
-  </div>
-  <div id="voPick" hidden>
-    <h2 id="voPickTitle" class="sr" tabindex="-1">Which door are you at? Swipe right through the list, then double-tap the door.</h2>
-    <div id="voDoors"></div>
-    <button id="voCancel" class="sr">Cancel</button>
-  </div>
-  <button id="dMapBtn" aria-label="Move to the map to select a door">Map</button>
-  <button id="dExport" hidden>Export session data</button>
-  <div class="dev">
-    <div class="shadow" aria-hidden="true"></div>
-    <div class="antenna" aria-hidden="true"><div class="collar"></div></div>
-    <div class="body" aria-hidden="true"><div class="face"><div class="seam"></div></div></div>
-    <div class="grille" aria-hidden="true"></div>
-    <div class="led" id="dLed" aria-hidden="true"></div>
-    <div class="prox" aria-hidden="true"></div>
-    <div class="dbtn tri" id="dNext" aria-hidden="true"></div>
-    <div class="dbtn" id="dMain" aria-hidden="true"></div>
-    <div class="dbtn tri" id="dBack" aria-hidden="true"></div>
-    <div class="lug" aria-hidden="true"></div>
-    <div class="ring" aria-hidden="true"></div>
-    <div class="strap" aria-hidden="true"></div>
-  </div>
-  <button id="dKeyBtn" aria-haspopup="dialog" aria-hidden="true" tabindex="-1">Button key</button>
-</div>
-<div id="dKey" role="dialog" aria-modal="true" aria-labelledby="dKeyTitle">
-  <div class="box">
-    <h2 id="dKeyTitle" tabindex="-1">Button key</h2>
-    <p style="margin:0">Three buttons: NEXT (triangle at the top), MAIN (big round button in the middle, with a raised dot), BACK (triangle at the bottom).</p>
-    <h3>MAIN</h3>
-    <dl>
-      <dt>Press once</dt>
-      <dd>While guiding: hear the door's name, distance and direction.</dd>
-      <dt>Press twice quickly</dt>
-      <dd>While guiding: which way the door is, as a clock direction.</dd>
-      <dt>Hold for a second and a half</dt>
-      <dd>While guiding: stop guiding, and go back to the map.</dd>
-      <dd>While choosing which door you are at: cancel.</dd>
-    </dl>
-    <h3>NEXT and BACK</h3>
-    <dl>
-      <dt>Press once</dt>
-      <dd>When it asks which door you are at: move to the next or previous door. Otherwise they do nothing.</dd>
-      <dt>NEXT three times quickly</dt>
-      <dd>I'm at the door. It asks which door, with the guided door first. NEXT and BACK to choose, MAIN to save. This ends guiding.</dd>
-    </dl>
-    <h3>Sounds</h3>
-    <dl>
-      <dt>Click</dt><dd>Every press.</dd>
-      <dt>Two beeps</dt><dd>MAIN pressed twice.</dd>
-      <dt>Three beeps</dt><dd>NEXT pressed three times.</dd>
-      <dt>One long low tone</dt><dd>MAIN held.</dd>
-      <dt>Ticks</dt><dd>Higher pitch: you are facing more towards the door. Faster: you are closer.</dd>
-      <dt>One steady tick a second</dt><dd>Still finding your position.</dd>
-      <dt>Rising chime</dt><dd>You have arrived.</dd>
-    </dl>
-    <h3>Light</h3>
-    <dl>
-      <dt><span class="sw" style="background:#2ecc71" aria-hidden="true"></span>Green</dt><dd>Guiding.</dd>
-      <dt><span class="sw" style="background:#f2c200" aria-hidden="true"></span>Yellow</dt><dd>Finding your position.</dd>
-      <dt><span class="sw" style="background:#4da3ff" aria-hidden="true"></span>Blue</dt><dd>Choosing which door you are at.</dd>
-    </dl>
-    <button id="dKeyClose">Close</button>
+    <div id="gTop"><p id="gName"></p><p id="gState"></p></div>
+    <div id="voMain">
+      <button id="voDoor" class="gb" hidden>Where is the door?</button>
+      <button id="voWhere" class="gb">Where am I?</button>
+      <button id="voAt" class="gb" hidden>I'm at the door</button>
+      <button id="voStop" class="gb stop" hidden>Stop guiding</button>
+      <button id="voHelp" class="gb plain last" hidden>Instructions</button>
+    </div>
+    <div id="voAsk" hidden>
+      <h2 id="voAskTitle" class="big" tabindex="-1">Stop guiding?</h2>
+      <button id="voStopYes" class="gb stop">Yes, stop</button>
+      <button id="voStopNo" class="gb last">Keep guiding</button>
+    </div>
+    <div id="voPick" hidden>
+      <h2 id="voPickTitle" class="big" tabindex="-1">Which door are you at?</h2>
+      <div id="voDoors"></div>
+      <button id="voCancel" class="gb plain">Cancel</button>
+    </div>
+    <button id="dMapBtn" class="gb plain" aria-label="Move to the map to select a door">Map</button>
+    <button id="dExport" class="gb plain" hidden>Export session data</button>
   </div>
 </div>
 <div id="dHelp">
   <div class="page">
-    <h2 id="dHelpTitle" tabindex="-1">How to use Waychain. Swipe right to read.</h2>
+    <h2 id="dHelpTitle" tabindex="-1" aria-label="How to use Waychain. Swipe right to read.">How to use Waychain</h2>
     <button id="dHelpTop">Close</button>
     <h3>Following the sounds</h3>
     <ul>
@@ -378,8 +275,9 @@
     <ul>
       <li>Where is the door: its name, distance and direction.</li>
       <li>Where am I: which way you are facing, and the roads and corners near you.</li>
-      <li>Stop guiding: ends the guide.</li>
-      <li>I'm at the door: press this only when you are actually at a door. Swipe through the list, then double-tap the door you are at.</li>
+      <li>I'm at the door: press this only when you are actually at a door. Then choose the door you are at from the list.</li>
+      <li>Stop guiding: it asks if you are sure, then ends the guide.</li>
+      <li>Instructions: at the bottom. It opens this list.</li>
     </ul>
     <h3>When you have finished</h3>
     <ul>
@@ -393,6 +291,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=46"></script>
+<script src="waychain.js?v=47"></script>
 </body>
 </html>
