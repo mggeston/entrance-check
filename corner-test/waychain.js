@@ -1,5 +1,5 @@
-/* Waychain - guidance prototype.
-   Two screens: a map of door estimates, and the Waychain device (BACK, MAIN, NEXT).
+/* Waysono - guidance prototype.
+   Two screens: a map of door estimates, and the Waysono device (BACK, MAIN, NEXT).
    Tracking fuses GPS, step detection, compass/gyro and the map (a particle filter: hundreds of guesses of
    where you are, moved with every step, kept out of buildings, nudged by GPS, pulled onto corners).
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
@@ -1327,7 +1327,7 @@ setInterval(() => { if (!$("devScreen").classList.contains("on")) { drawMe(); re
 // "My location": bring the map back to you. If you aren't found yet, it goes there as soon as you are.
 $("btnLocate").onclick = () => { const me = myLL(); if (!me) { centred = false; askAgain("my location"); locTell(); return; }
   tellVO("The map now shows where you are."); centred = true; drawMe(); map.flyTo({ center: [me.lon, me.lat], zoom: Math.max(map.getZoom(), 17), duration: 800 }); };
-// "Waychain": the device without guiding. NEXT, BACK and MAIN choose from the doors near you.
+// "Waysono": the device without guiding. NEXT, BACK and MAIN choose from the doors near you.
 $("btnDevice").onclick = () => { startSensors(); askAgain("waychain"); const k = areaHere(); if (k) loadGuide(k).catch(() => toast("Could not load the map data. Check your connection and try again.")); DEV.state = "idle"; showDevice(); };
 let selViaSR = false;
 function guideLabel() { if (sel) $("cGuide").setAttribute("aria-label", `Guide to ${sel.properties.name}` + (pinMeta(sel) ? `, ${pinMeta(sel)}` : "") + ". Double-tap to start."); }
@@ -1380,12 +1380,12 @@ $("dKeyBtn").onclick = openKey; $("dMapBtn").onclick = () => { if (G.active || D
 $("dKey").addEventListener("click", e => { if (e.target === $("dKey")) closeKey(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dKey").classList.contains("open")) closeKey(); });
 $("sSpeech").onclick = () => { prefs.speech = prefs.speech === "voiceover" ? "app" : "voiceover"; savePrefs(); speechLabel(); say("Speech will now come from " + (prefs.speech === "voiceover" ? "VoiceOver." : "the app's own voice.")); };
-const exName = () => `waychain-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
+const exName = () => `waysono-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
 const exText = () => { persist(); return JSON.stringify(Object.assign({ exported_at: new Date().toISOString(), build: BUILD, private: "contains location data - do not publish" }, loadAll())); };
 function download() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([exText()], { type: "application/json" })); a.download = exName(); document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000); }
 $("sExport").onclick = $("dExport").onclick = async () => {
   const file = new File([exText()], exName(), { type: "application/json" });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waychain sessions" }); } catch (e) {} } else download();
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waysono sessions" }); } catch (e) {} } else download();
 };
 $("sClear").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone.")) return;
   ALL = []; if (DB) DB.transaction("sessions", "readwrite").objectStore("sessions").clear(); SES = null; newSession(); sessStat(); };

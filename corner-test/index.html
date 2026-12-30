@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#eef0f2">
-<title>Waychain corner test</title>
+<title>Waysono corner test</title>
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="">
 <style>
@@ -41,7 +41,7 @@
   .toast { position:absolute; z-index:1200; left:50%; transform:translateX(-50%); bottom:calc(24px + env(safe-area-inset-bottom)); background:#1b1f24; color:#fff; padding:8px 14px; border-radius:10px; font-size:14px; display:none; max-width:90%; width:max-content; box-sizing:border-box; }
   .toast[aria-hidden] { bottom:calc(124px + env(safe-area-inset-bottom)); font-size:16px; line-height:1.4; max-width:min(90%, 480px); }   /* the longer location message: above the buttons */
 
-  /* ---- the Waychain device ---- */
+  /* ---- the Waysono device ---- */
   #devScreen { position:absolute; inset:0; z-index:1500; display:none; align-items:center; justify-content:center; background:radial-gradient(circle at 50% 40%, #f7f8f9, #eef0f2 55%, #e2e5e8);
                touch-action:manipulation; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
   #devScreen.on { display:flex; }
@@ -124,7 +124,7 @@
 <body>
 <div id="mapScreen">
   <a id="btnInstr" href="#instructions">Instructions</a>
-  <button id="btnDevice">Waychain</button>
+  <button id="btnDevice">Waysono</button>
   <h1 id="srIntro" class="sr" tabindex="-1">Doors near you, within 800 metres, nearest first.</h1>
   <p class="sr">Swipe right to go through them. Each one says its distance and direction.</p>
   <p class="sr">Double-tap a door, then double-tap again to start guiding.</p>
@@ -154,9 +154,9 @@
 <div id="instr" role="dialog" aria-modal="true" aria-labelledby="instrTitle">
   <div class="page">
     <button class="instrClose" id="instrTop">Close</button>
-    <h1 id="instrTitle" tabindex="-1">Welcome to Waychain</h1>
-    <p>Waychain is a program in development that aims to guide blind and partially sighted people to doors and other important places, particularly in city centres and other busy areas. It's designed for the last stretch of a journey when you know you're nearby, but not exactly where the door is.</p>
-    <p>Waychain is a prototype. It doesn't replace cane, guide dog or usual mobility skills, and it won't warn you about obstacles, kerbs or traffic.</p>
+    <h1 id="instrTitle" tabindex="-1">Welcome to Waysono</h1>
+    <p>Waysono is a program in development that aims to guide blind and partially sighted people to doors and other important places, particularly in city centres and other busy areas. It's designed for the last stretch of a journey when you know you're nearby, but not exactly where the door is.</p>
+    <p>Waysono is a prototype. It doesn't replace cane, guide dog or usual mobility skills, and it won't warn you about obstacles, kerbs or traffic.</p>
     <h2>Before you start</h2>
     <ul>
       <li>Turn off silent mode, or you won't hear the speech.</li>
@@ -177,9 +177,9 @@
       <li>The tone gets higher when you're facing the right way. Turn slowly until it's highest, then walk.</li>
       <li>One steady tick a second means it's still finding your position.</li>
       <li>A rising chime means you've arrived.</li>
-      <li>If the door is round a corner, Waychain tells you how many turns there are, guides you to each turn in order, and says turn left or turn right when you reach it.</li>
+      <li>If the door is round a corner, Waysono tells you how many turns there are, guides you to each turn in order, and says turn left or turn right when you reach it.</li>
     </ul>
-    <h2>The Waychain page with VoiceOver</h2>
+    <h2>The Waysono page with VoiceOver</h2>
     <p>There is a plain button for each action. Swipe right to move through them, and double-tap to press.</p>
     <h3>While you're being guided</h3>
     <ul>
@@ -195,8 +195,8 @@
       <li>Move to the map to select a door.</li>
       <li>Export session data: appears after a walk.</li>
     </ul>
-    <h2>The Waychain page without VoiceOver</h2>
-    <p>The page looks and works like the Waychain device. Its three buttons are Next at the top, Main in the middle and Back at the bottom.</p>
+    <h2>The Waysono page without VoiceOver</h2>
+    <p>The page looks and works like the Waysono device. Its three buttons are Next at the top, Main in the middle and Back at the bottom.</p>
     <h3>While you're being guided</h3>
     <ul>
       <li>Press Main once to hear the door's name, distance and direction.</li>
@@ -216,17 +216,17 @@
     </ul>
     <h2>Helping us improve</h2>
     <ul>
-      <li>When you're standing at the real door of a place, use I'm at the door, or press Next three times. This teaches Waychain where doors really are.</li>
+      <li>When you're standing at the real door of a place, use I'm at the door, or press Next three times. This teaches Waysono where doors really are.</li>
       <li>Please only do this when you're actually at the door.</li>
       <li>When you've finished, stop guiding, press Export session data and send us the file.</li>
-      <li>The file includes your location during the walk, so only share it with the Waychain team.</li>
+      <li>The file includes your location during the walk, so only share it with the Waysono team.</li>
     </ul>
     <button class="instrClose" id="instrEnd">Close</button>
   </div>
 </div>
-<div id="devScreen" aria-hidden="true" aria-label="Waychain device">
+<div id="devScreen" aria-hidden="true" aria-label="Waysono device">
   <div id="voMain">
-    <h2 id="voTitle" class="sr" tabindex="-1">Waychain</h2>
+    <h2 id="voTitle" class="sr" tabindex="-1">Waysono</h2>
     <button id="voDoor" class="sr" hidden>Where is the door?</button>
     <button id="voWhere" class="sr">Where am I?</button>
     <button id="voStop" class="sr" hidden>Stop guiding</button>
@@ -303,7 +303,7 @@
 </div>
 <div id="dHelp">
   <div class="page">
-    <h2 id="dHelpTitle" tabindex="-1">How to use Waychain. Swipe right to read.</h2>
+    <h2 id="dHelpTitle" tabindex="-1">How to use Waysono. Swipe right to read.</h2>
     <button id="dHelpTop">Close</button>
     <h3>Following the sounds</h3>
     <ul>
@@ -312,7 +312,7 @@
       <li>Faster ticks mean you are getting closer.</li>
       <li>One steady tick a second means it is still finding your position.</li>
       <li>A rising chime means you have arrived.</li>
-      <li>If the door is round a corner, Waychain tells you how many turns there are, guides you to each turn in order, and says turn left or turn right when you reach it.</li>
+      <li>If the door is round a corner, Waysono tells you how many turns there are, guides you to each turn in order, and says turn left or turn right when you reach it.</li>
     </ul>
     <h3>The buttons, in order</h3>
     <ul>
@@ -333,6 +333,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=26"></script>
+<script src="waychain.js?v=48"></script>
 </body>
 </html>
