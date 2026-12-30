@@ -1,4 +1,4 @@
-/* Waychain guidance test mode.
+/* Waysono guidance test mode.
    Tracks the walker by fusing GPS, step detection (accelerometer), compass/gyro heading and the map
    (a "particle filter": hundreds of guesses of where you are, moved with every step, kept out of buildings,
    nudged by GPS and snapped at corners), then guides to a chosen door with ticks, pitch and speech.
@@ -30,7 +30,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 #gd .viz { display:flex; gap:8px; margin:6px 0; } #gd .viz svg, #gd .viz canvas { flex:1; min-width:0; aspect-ratio:1; width:50%; border-radius:12px; background:#000; }
 </style>`);
 document.body.insertAdjacentHTML("beforeend", `
-<div id="gd" role="application" aria-label="Waychain guidance test">
+<div id="gd" role="application" aria-label="Waysono guidance test">
  <div class="sc" id="scSetup">
   <h1>Guidance test: setup</h1>
   <ol>
@@ -1052,11 +1052,11 @@ function sessStat() { const a = loadAll(); const n = a.sessions.reduce((s, x) =>
   $("gSessStat").textContent = `${a.sessions.length} sessions, ${n} finished guided walks${u ? `, ${u} unfinished walk${u > 1 ? "s" : ""}` : ""}, ${m} "at the door" snapshots. About ${Math.round(JSON.stringify(a).length / 1024)} KB.`; }
 $("gSessions").onclick = () => { persist(); sessStat(); show("scSessions"); };
 $("gSessBack").onclick = () => { show("scSetup"); refreshStatus(); };
-const exName = () => `waychain-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
+const exName = () => `waysono-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
 async function exportSessions() {
   persist(); const txt = JSON.stringify(Object.assign({ exported_at: new Date().toISOString(), private: "contains location data - do not publish" }, loadAll()));
   const file = new File([txt], exName(), { type: "application/json" });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waychain sessions" }); } catch (e) {} }
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waysono sessions" }); } catch (e) {} }
   else $("gExportDl").onclick();
 }
 $("gExport").onclick = exportSessions;

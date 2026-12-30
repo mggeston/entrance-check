@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#eef0f2">
-<title>Waychain</title>
+<title>Waysono</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="">
 <style>
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -159,7 +159,7 @@
       <button class="go" id="sExport">Export session data (private file)</button>
       <label id="sOwnRow" hidden><input type="checkbox" id="sOwn"> Include your own doors in this export: their names, their positions, and recordings near them</label>
       <button id="sSpeech"></button>
-      <p class="help">The button key is on the Waychain page, which opens while you are being guided: the "Button key" button at the top right.</p>
+      <p class="help">The button key is on the Waysono page, which opens while you are being guided: the "Button key" button at the top right.</p>
       <p class="help">Session files contain your location. Save or send them only to your own computer, never to GitHub.</p>
       <button class="bad" id="sClear">Delete sessions on this phone…</button>
       <button id="sClose">Close</button>
@@ -169,9 +169,9 @@
 <div id="instr" role="dialog" aria-modal="true" aria-labelledby="instrTitle">
   <div class="page">
     <button class="instrClose" id="instrTop">Close</button>
-    <h1 id="instrTitle" tabindex="-1">Welcome to Waychain</h1>
-    <p>Waychain is a program in development that aims to guide blind and partially sighted people to doors and other important places, particularly in city centres and other busy areas. It's designed for the last stretch of a journey when you know you're nearby, but not exactly where the door is.</p>
-    <p>Waychain is a prototype. It doesn't replace cane, guide dog or usual mobility skills, and it won't warn you about obstacles, kerbs or traffic.</p>
+    <h1 id="instrTitle" tabindex="-1">Welcome to Waysono</h1>
+    <p>Waysono is a program in development that aims to guide blind and partially sighted people to doors and other important places, particularly in city centres and other busy areas. It's designed for the last stretch of a journey when you know you're nearby, but not exactly where the door is.</p>
+    <p>Waysono is a prototype. It doesn't replace cane, guide dog or usual mobility skills, and it won't warn you about obstacles, kerbs or traffic.</p>
     <h2>Before you start</h2>
     <ul>
       <li>Turn off silent mode, or you won't hear the speech.</li>
@@ -193,7 +193,7 @@
     <ul>
       <li>You can save doors of your own, such as a friend's house. Go to the door first.</li>
       <li>On the map page, press the star button at the bottom, second from the left. With VoiceOver it is the next button after Search, called Add a door where I'm standing.</li>
-      <li>Stand still at the door for about 15 seconds. Waychain tells you when it starts, when it finishes, and how accurate it is.</li>
+      <li>Stand still at the door for about 15 seconds. Waysono tells you when it starts, when it finishes, and how accurate it is.</li>
       <li>Press Save, or Try again. Then type or dictate a name, and press Save door.</li>
       <li>Your doors are stars on the map. They are also in search and in Nearby doors. Choose one and press Guide, as with any other door.</li>
       <li>To rename a door, update its position or delete it, press the magnifying glass, then go to Your doors. It comes after Nearby doors.</li>
@@ -207,15 +207,15 @@
     </ul>
     <h2>Following the sounds</h2>
     <ul>
-      <li>Waychain will guide you along walking routes where possible.</li>
+      <li>Waysono will guide you along walking routes where possible.</li>
       <li>Ticks get faster as you get closer.</li>
       <li>The tone gets higher when you're facing the right way. Turn slowly until it's highest, then walk.</li>
       <li>One steady tick a second means it's still finding your position.</li>
       <li>A rising chime means you've arrived.</li>
       <li>Before a road, it says which road it is, the type of crossing if known, and which way to go once across. The ticks keep going. They show direction only, never when to cross.</li>
     </ul>
-    <h2>The Waychain page</h2>
-    <p>The Waychain page opens when you start guiding. When you stop, you go back to the map.</p>
+    <h2>The Waysono page</h2>
+    <p>The Waysono page opens when you start guiding. When you stop, you go back to the map.</p>
     <p>The name of the door is at the top. Below it are five large buttons, one under another. They stay in the same places while you walk. With VoiceOver, swipe right to move through them, and double-tap to press.</p>
     <ul>
       <li>Where is the door: its name, distance and direction.</li>
@@ -226,17 +226,17 @@
     </ul>
     <h2>Helping us improve</h2>
     <ul>
-      <li>When you're standing at the real door of a place, press I'm at the door. This teaches Waychain where doors really are.</li>
+      <li>When you're standing at the real door of a place, press I'm at the door. This teaches Waysono where doors really are.</li>
       <li>Please only do this when you're actually at the door.</li>
       <li>When you've finished, stop guiding. On the map page, press Settings and export, then Export session data, and send us the file.</li>
-      <li>The file includes your location during the walk, so only share it with the Waychain team.</li>
+      <li>The file includes your location during the walk, so only share it with the Waysono team.</li>
     </ul>
     <button class="instrClose" id="instrEnd">Close</button>
   </div>
 </div>
-<div id="devScreen" aria-hidden="true" aria-label="Waychain">
+<div id="devScreen" aria-hidden="true" aria-label="Waysono">
   <div class="gp" id="gPage">
-    <h2 id="voTitle" class="sr" tabindex="-1">Waychain</h2>
+    <h2 id="voTitle" class="sr" tabindex="-1">Waysono</h2>
     <div id="gTop"><p id="gName"></p><p id="gState"></p></div>
     <div id="voMain">
       <button id="voDoor" class="gb" hidden>Where is the door?</button>
@@ -261,7 +261,7 @@
 </div>
 <div id="dHelp">
   <div class="page">
-    <h2 id="dHelpTitle" tabindex="-1" aria-label="How to use Waychain. Swipe right to read.">How to use Waychain</h2>
+    <h2 id="dHelpTitle" tabindex="-1" aria-label="How to use Waysono. Swipe right to read.">How to use Waysono</h2>
     <button id="dHelpTop">Close</button>
     <h3>Following the sounds</h3>
     <ul>
@@ -291,6 +291,6 @@
 <div id="gLive" role="status" aria-live="assertive" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-<script src="waychain.js?v=47"></script>
+<script src="waychain.js?v=48"></script>
 </body>
 </html>

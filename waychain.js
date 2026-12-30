@@ -1,11 +1,11 @@
-/* Waychain - guidance prototype.
-   Two screens: a map of door estimates, and the Waychain device (BACK, MAIN, NEXT).
+/* Waysono - guidance prototype.
+   Two screens: a map of door estimates, and the Waysono device (BACK, MAIN, NEXT).
    Tracking fuses GPS, step detection, compass/gyro and the map (a particle filter: hundreds of guesses of
    where you are, moved with every step, kept out of buildings, nudged by GPS, pulled onto corners).
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-47";
+const BUILD = "device-48";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -14,7 +14,8 @@ const AREAS = { stalbans: { name: "St Albans", guide: "guide_data.json", doors: 
                 berkhamsted: { name: "Berkhamsted", guide: "guide_data_berkhamsted.json", doors: "entrances_berkhamsted.geojson", lat: 51.7605, lon: -0.5650 },
                 yaizu: { name: "Yaizu", guide: "guide_data_yaizu.json", doors: "entrances_yaizu.geojson", lat: 34.8705, lon: 138.3190 },
                 stalbans_south: { name: "St Albans south", guide: "guide_data_stalbans_south.json", doors: "entrances_stalbans_south.geojson", lat: 51.7428, lon: -0.3410 },
-                porthmadog: { name: "Porthmadog", guide: "guide_data_porthmadog.json", doors: "entrances_porthmadog.geojson", lat: 52.9272, lon: -4.1322 } };
+                porthmadog: { name: "Porthmadog", guide: "guide_data_porthmadog.json", doors: "entrances_porthmadog.geojson", lat: 52.9272, lon: -4.1322 },
+                oxford_centre: { name: "Oxford city centre", guide: "guide_data_oxford_centre.json", doors: "entrances_oxford_centre.geojson", lat: 51.752, lon: -1.2577 } };
 let AREA = (() => { const q = new URLSearchParams(location.search).get("area"), s = localStorage.getItem("waychain-area");
   if (q && AREAS[q]) { localStorage.setItem("waychain-area", q); return q; } return AREAS[s] ? s : "stalbans"; })();
 const $ = id => document.getElementById(id);
@@ -653,7 +654,7 @@ function findTurns(R, X) {
 }
 function planRoute(d, x, y) {
   if (!NW || NW.ak !== GUIDE_AREA) return null;
-  const a = snapWalk(x, y), t = NW.doorAt[d.id], b = t && cellAt(t[0], t[1]) ? t : snapWalk(d.x + d.info.out[0] * 1.5, d.y + d.info.out[1] * 1.5, 12); if (!a || !b) return null;
+  const a = snapWalk(x, y), t = NW.doorAt[d.wayId || d.id], b = t && cellAt(t[0], t[1]) ? t : snapWalk(d.x + d.info.out[0] * 1.5, d.y + d.info.out[1] * 1.5, 12); if (!a || !b) return null;
   let P = null; for (const M of [80, 250, 500]) { P = gridPath(a, b, M); if (P && (M === 500 || !P.some(p => p[2] === 3))) break; } if (!P) return null;    // look further if it had to use a main road
   // pieces: walkway, road or lane, walkway, ... (a refuge island in the middle belongs to the road)
   const runs = []; P.forEach(p => { const r = VEHICLE(p[2]); if (!runs.length || runs[runs.length - 1].r !== r) runs.push({ r, p: [] }); runs[runs.length - 1].p.push(p); });
@@ -678,7 +679,15 @@ function planRoute(d, x, y) {
   R.stages = L; R.i = 0; return R;
 }
 const stageGoal = q => q.kind === "door" ? G.door.name : q.kind === "turn" ? `${q.side} turn ${q.onto}` : q.crossing ? `${q.road ? q.road + " " : ""}${KINDS[q.crossing.kind] || "crossing"}` : `the kerb${q.road ? " on " + q.road : ""}`;
-const inIt = d => d.info && d.info.inside, guidingTo = d => inIt(d) ? `${d.name} is in ${inIt(d)}. Guiding to the door of ${inIt(d)}` : `Guiding to ${d.name}`, arrivedAt = d => inIt(d) ? `You've arrived at the door of ${inIt(d)}. ${d.name} is inside.` : `You've arrived at ${d.name}.`;      // a shop inside another building
+// a place inside a shopping centre or another big building: guide to the way in that is the shortest walk from here (Maggie, 29 Dec 2026). Chosen once, at the start, and kept
+const WAYS_TRIED = 4;           // the walk is worked out for the four nearest in a straight line
+function nearestWay(d, e) {
+  const L = (d.info.ways || []).map(id => ({ id, w: GD.doors[id] })).filter(q => q.w).sort((p, q) => Math.hypot(p.w.x - e.x, p.w.y - e.y) - Math.hypot(q.w.x - e.x, q.w.y - e.y)); if (!L.length) return d;
+  const go = q => { const [lat, lon] = xy2ll(q.w.x, q.w.y); return Object.assign({}, d, { wayId: q.id, x: q.w.x, y: q.w.y, lat, lon, info: Object.assign({}, q.w, { inside: d.info.inside, inside_short: d.info.inside_short, ways: d.info.ways }) }); };
+  let b = null, bd = Infinity; if (L.length > 1) for (const q of L.slice(0, WAYS_TRIED)) { const g = go(q), R = planRoute(g, e.x, e.y); if (R && R.len < bd) { bd = R.len; b = g; } }
+  return b || go(L[0]);
+}
+const inIt = d => d.info && d.info.inside, inWays = d => inIt(d) && d.info.ways ? d.info.ways.length : 0, guidingTo = d => inWays(d) ? `This door is in ${inIt(d)}. Guiding to ${inWays(d) > 1 ? `the nearest entrance to ${d.info.inside_short || inIt(d)}` : "its main entrance"}` : inIt(d) ? `${d.name} is in ${inIt(d)}. Guiding to the door of ${inIt(d)}` : `Guiding to ${d.name}`, arrivedAt = d => inWays(d) ? `You've arrived at ${inWays(d) > 1 ? "an entrance to" : "the main entrance of"} ${d.info.inside_short || inIt(d)}. ${d.name} is inside.` : inIt(d) ? `You've arrived at the door of ${inIt(d)}. ${d.name} is inside.` : `You've arrived at ${d.name}.`;      // a shop inside another building
 const doorNote = d => d.info && d.info.note ? " " + d.info.note : "";      // something to know about this door, e.g. "The door is up the stairs."
 function announceRoute(first) {     // only at the start: door, distance, and the road if it is (or may be) across one
   const R = G.R; logEv("stage_announced", { stage: R.i, kind: R.stages[R.i].kind, metres: +(R.len - R.s).toFixed(1) });
@@ -960,7 +969,7 @@ function whereAmI() {
 }
 function nearest(n) {
   const me = whereAmI(); if (!me) return [];
-  return doorsList().map(d => Object.assign(d, { dist: Math.hypot(d.x - me.x, d.y - me.y) })).sort((a, b) => a.dist - b.dist).slice(0, n);
+  return doorsList().filter(d => !d.info.ways).map(d => Object.assign(d, { dist: Math.hypot(d.x - me.x, d.y - me.y) })).sort((a, b) => a.dist - b.dist).slice(0, n);
 }
 const distTo = d => { const me = whereAmI(); return me ? Math.hypot(d.x - me.x, d.y - me.y) : null; };
 function alongOf(d, e) { const f = d.info.fdir; return (e.x - d.x) * f[0] + (e.y - d.y) * f[1]; }
@@ -1080,7 +1089,8 @@ function startGuide(d) {
 }
 const replanLate = () => logEv("route", "walking map not ready");
 function intro() {
-  const d = G.door, e = PF.est();
+  const e = PF.est(); if (G.door.info.ways) { G.door = nearestWay(G.door, e); const w = G.door, m = G.att.meta.door; if (w.wayId) { Object.assign(m, { way_in: w.wayId, lat: w.lat, lon: w.lon, frontage: w.info.frontage, out: w.info.out }); logEv("way_in", w.wayId); } }
+  const d = G.door;
   if (!NW || NW.ak !== GUIDE_AREA) replanLate();
   routeCue(e); if (!G.told) say(`${guidingTo(d)}, ${spoken(G.R ? G.R.len - G.R.s : Math.hypot(d.x - e.x, d.y - e.y))}.${doorNote(d)}`, true);
 }
@@ -1239,7 +1249,7 @@ function landmarkNear(me, h) {
 }
 // Shops and places around you in clear view, for where there's no named road.
 function shopsAround(me, h, skip) {
-  const near = doorsList().filter(d => !d.own).map(d => ({ name: d.name, x: d.x, y: d.y, d: Math.hypot(d.x - me.x, d.y - me.y) })).filter(s => s.d <= 60 && s.name !== skip).sort((a, b) => a.d - b.d);
+  const near = doorsList().filter(d => !d.own && !d.info.ways).map(d => ({ name: d.name, x: d.x, y: d.y, d: Math.hypot(d.x - me.x, d.y - me.y) })).filter(s => s.d <= 60 && s.name !== skip).sort((a, b) => a.d - b.d);
   const out = {}, unsure = Math.max(3, me.sd);
   for (const s of near) {
     if (s.d < unsure) { if (!out.at) out.at = s.name; continue; }
@@ -1554,7 +1564,7 @@ function ownClose(to, words) {      // back to the page underneath, on the thing
 }
 $("btnAdd").onclick = e => { ADD.tries = 0; ownMeasure(null, e.currentTarget); };
 document.addEventListener("keydown", e => { if (e.key === "Escape" && ownOpen() && ADD.cancel) ADD.cancel(); });
-// ---- measuring: every reading the phone's GPS gives for about 15 seconds. Waychain's own estimate of where you are is not used
+// ---- measuring: every reading the phone's GPS gives for about 15 seconds. Waysono's own estimate of where you are is not used
 function ownFix(p) {
   if (!ADD.on) return; const c = p.coords, t = p.timestamp; if (t > 1.5e12 && t < ADD.t0 - 3000) return;      // a reading from before you stood here
   if (!isFinite(c.accuracy) || ADD.fixes.some(f => f.t === t && f.lat === c.latitude && f.lon === c.longitude)) return;
@@ -1582,7 +1592,7 @@ async function ownMeasure(id, back) {
   if (!("geolocation" in navigator)) return blocked();
   if (LOC.state === "blocked" && ADD.tries > 1) { persist(); location.reload(); return; }      // Safari may need this before it will ask again
   const bar = document.createElement("div"); bar.className = "bar"; bar.setAttribute("aria-hidden", "true"); bar.append(document.createElement("span"));
-  ownStep("Started. Stand still at the door for about 15 seconds.", [bar, ownP(door ? `Measuring the new position of ${door.name}.` : "Waychain is measuring where you are standing."), ownRow(ownBtn("Cancel", stop))]);
+  ownStep("Started. Stand still at the door for about 15 seconds.", [bar, ownP(door ? `Measuring the new position of ${door.name}.` : "Waysono is measuring where you are standing."), ownRow(ownBtn("Cancel", stop))]);
   ADD.t0 = Date.now(); ADD.on = true; ADD.left = false; askAgain("adding a door");
   const ask = () => { if (gen !== ADD.gen) return; navigator.geolocation.getCurrentPosition(p => { if (gen !== ADD.gen) return; ownFix(p); setTimeout(ask, 1000); }, e => { if (gen !== ADD.gen) return; if (e.code === 1) blocked(); else setTimeout(ask, 1000); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }); };
   ask(); clearInterval(ADD.timer); const timer = ADD.timer = setInterval(() => {
@@ -1594,7 +1604,7 @@ async function ownMeasure(id, back) {
     if (!r) return wrong(`Finished, but GPS is too poor here to save a door. It is only accurate to about ${ownMetres(Math.min(...F.map(f => f.acc)))}.`, "Wait a minute and try again. If it stays this poor, check that Precise Location is turned on for Safari Websites, in your phone's location settings.");
     clearInterval(timer); ADD.gen++; ADD.on = false;
     ownStep(r.poor ? `Finished, but GPS is poor here. Only accurate to about ${ownMetres(r.acc)}.` : `Finished. Accurate to about ${ownMetres(r.acc)}.`,
-      [...(r.poor ? [ownP("If you save this, Waychain could guide you to the wrong place. Waiting a minute and trying again may help.")] : []), ...(door ? [ownP(`${door.name} keeps its old position unless you press Save.`)] : []),
+      [...(r.poor ? [ownP("If you save this, Waysono could guide you to the wrong place. Waiting a minute and trying again may help.")] : []), ...(door ? [ownP(`${door.name} keeps its old position unless you press Save.`)] : []),
        ownRow(ownBtn("Save", () => door ? ownMoved(id, r, back) : ownName("Name this door", "Name for this door", "", "Save door", stop, name => ownAdd(name, r)), true), ownBtn("Try again", () => ownMeasure(id)), ownBtn("Cancel", stop))]);
   }, 200);
 }
@@ -1684,7 +1694,7 @@ function ringOff() { clearTimeout(ringT); if (ringB) ringB.classList.remove("tap
 function ringSoon() { clearTimeout(ringT); ringT = setTimeout(ringOff, Math.max(0, 500 - (Date.now() - ringAt))); }      // at least half a second, or it only flashes
 function ringOn(b, wait) { ringOff(); ringB = b; ringAt = Date.now(); b.classList.add("tapped"); if (wait) b.classList.add("wait"); ringT = setTimeout(ringOff, wait ? 25000 : 700); }
 document.querySelectorAll("#mapBtns button, #btnInstr, #btnSettings").forEach(b => b.addEventListener("click", () => { const w = b.id === "btnWhere"; if (!w) whereStop(); ringOn(b, w); }, true));
-// "Where am I?": spoken by the app's own voice, the same words as on the Waychain page.
+// "Where am I?": spoken by the app's own voice, the same words as on the Waysono page.
 // Starting the sound engine while speech plays cuts the speech off on iPhone. So: stop the old answer at once, start the sound only if it has stopped, then leave a gap before speaking
 let btnWhereN = 0, leaving = null, whereU = null, whereCut = 0;
 function whereStop() { btnWhereN++; if (whereU && UTTS.includes(whereU)) { SAY_GEN++; whereCut = Date.now(); speakUntil = whereCut + 300; try { speechSynthesis.cancel(); } catch (e) {} } whereU = null; }
@@ -1743,7 +1753,7 @@ $("btnInstr").onclick = e => { e.preventDefault(); openInstr(); }; $("instrTop")
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("instr").classList.contains("open")) closeInstr(); });
 $("dMapBtn").onclick = () => { if (G.active || DEV.state === "pick") return; clickSnd(); showMap(); };
 $("sSpeech").onclick = () => { prefs.speech = prefs.speech === "voiceover" ? "app" : "voiceover"; savePrefs(); speechLabel(); say("Speech will now come from " + (prefs.speech === "voiceover" ? "VoiceOver." : "the app's own voice.")); };
-const exName = () => `waychain-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
+const exName = () => `waysono-PRIVATE-sessions-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`;
 const exText = own => { persist(); const doors = ownRead(), top = { exported_at: new Date().toISOString(), build: BUILD, private: "contains location data - do not publish" };
   if (!ownAny()) return JSON.stringify(Object.assign(top, loadAll()));
   if (own) return JSON.stringify(Object.assign(top, loadAll(), { own_doors: doors, own_door_walks: OWN_WALKS }));
@@ -1752,7 +1762,7 @@ function download(text) { const a = document.createElement("a"); a.href = URL.cr
 $("sExport").onclick = () => exportNow($("sOwn").checked && !$("sOwnRow").hidden); $("dExport").onclick = () => exportNow(false);      // the box counts for this page of Settings only
 async function exportNow(own) {
   const text = exText(own), file = new File([text], exName(), { type: "application/json" });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waychain sessions" }); } catch (e) {} } else download(text);
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: "Waysono sessions" }); } catch (e) {} } else download(text);
 }
 $("sClear").onclick = () => { if (!confirm("Delete all recorded sessions on this phone? Export them first. This cannot be undone." + (ownRead().length ? " Your own doors are kept." : ""))) return;
   OWN_WALKS = []; ownStore(s => s.clear());
