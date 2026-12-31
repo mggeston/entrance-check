@@ -1,0 +1,8 @@
+# walk exports hold location data
+*PRIVATE*
+*waysono*.json
+*waychain*sessions*.json
+node_modules/
+overture.json
+__pycache__/
+.DS_Store

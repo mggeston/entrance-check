@@ -1,0 +1,10 @@
+const {chromium}=require('playwright'),http=require('http'),fs=require('fs'),path=require('path');
+exports.serve=(root,port)=>http.createServer((q,r)=>{const f=path.join(root,decodeURIComponent(q.url.split('?')[0]).replace(/^\/$/,'/index.html'));fs.readFile(f,(e,b)=>{if(e){r.writeHead(404);return r.end()}r.writeHead(200,{'content-type':f.endsWith('.html')?'text/html':f.endsWith('.js')?'text/javascript':'application/json'});r.end(b)})}).listen(port,'127.0.0.1');
+exports.open=async(b,port,area)=>{const p=await b.newPage();let n=0;p.on('pageerror',e=>{if(n++<3)console.log('pageerror',port,e.message.slice(0,200))});
+ await p.route(u=>u.hostname!=='127.0.0.1',r=>r.abort());
+ await p.addInitScript(()=>{const mk=()=>new Proxy(function(){},{get:(t,k)=>k===Symbol.toPrimitive?()=>0:k==='then'?undefined:mk(),apply:()=>mk(),construct:()=>mk()});window.maplibregl=mk();
+  window.__sim={on:false,t:0,iv:[]};const D=Date.now,SI=window.setInterval,CI=window.clearInterval;Date.now=()=>__sim.on?__sim.t:D();
+  window.setInterval=(f,ms)=>{if(!__sim.on)return SI(f,ms);const o={f,ms,n:__sim.t+ms,id:'s'+Math.random()};__sim.iv.push(o);return o.id};window.clearInterval=i=>{__sim.iv=__sim.iv.filter(o=>o.id!==i);CI(i)};
+  __sim.to=t=>{while(__sim.t<t){__sim.t=Math.min(t,__sim.t+20);for(const o of [...__sim.iv])if(o.n<=__sim.t){o.n+=o.ms;o.f()}}};});
+ await p.goto(`http://127.0.0.1:${port}/?area=${area}`);await p.waitForFunction(()=>window.Waychain&&Waychain.NW&&Waychain.GD&&Waychain.doorsList().length,null,{timeout:+(process.env.LT||20000)});return p};
+exports.chromium=chromium;

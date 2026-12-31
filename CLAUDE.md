@@ -1,5 +1,12 @@
 # Waychain / Waysono: note for Claude Code
 
+## Start here
+
+- Live version: build `device-51` (31 December 2026). Everything so far is on `main`. Run `git pull` first.
+- The user is not a programmer. Do Job 2 first because it is quick and everything else depends on it, then Job 1, their top priority.
+- Next real check: a walk with build 51 or later, then look in the export for `compass_unreliable`, `compass_ok` and the glasses messages.
+- Ask before pushing to `main`: it goes live at once. Work on a branch until the user agrees.
+
 This repository is public. Never commit walk exports, recorded locations, people's names or anyone's own door to it.
 
 ## Where things are
@@ -8,6 +15,28 @@ This repository is public. Never commit walk exports, recorded locations, people
 - The iPhone app is a separate native project (bundle id `com.waychain.lockedtest`). Its source is not in this repository. It should be on this computer: look for an `.xcodeproj` and `.swift` files. If you can't find it, ask the user.
 - There is no code for the Meta glasses in `waychain.js`. The "Connect Meta glasses" button and the glasses messages are almost certainly in the iPhone project.
 - When you change `waychain.js`, raise `BUILD` at the top and the `?v=` number in `index.html` together.
+
+### Finding your way in `waychain.js`
+
+Search for these names; line numbers move.
+
+- Position: `PF` (the position estimate), `onStep`, `onGps`
+- Direction: `onOrient`, `trustedHeading`, `headingFromGps`, `yawIn`, `hasTurned`
+- Routes and roads: `planRoute`, `roadCrossed`, `roadAhead`, `overInfo`, `notOverStreet`
+- Speech and the log: `say`, `rec`, `logEv`; guidance begins in `startGuide`
+- Towns: `guide_data*.json` (doors, streets, roads), `walk_*.json` (walking map), `entrances*.geojson`. The files with no town name are St Albans.
+- `corner-test/` and `route-test/` hold separate, older copies of the app. Changes to the main file don't reach them.
+
+### Testing a change
+
+Needs Node. Run `npm install --no-save playwright` and `npx playwright install chromium` in this folder once. To compare with an earlier version, run `git worktree add ../waychain-old <commit>` (`954ee9c` is build 50, `122eba3` is build 51). `OLD` and `NEW` can name other folders.
+
+- `node tools/simulate.js 9800 0` (then parts 1, 2 and 3): made-up walks with compass faults, where the true position is known.
+- `node tools/replay.js <walk export> 9200 0 6` (then parts 1, 2 and 3): recorded walks. The user has the export; keep it outside this folder.
+- `node tools/audit.js 8801 ely,stalbans 20000`: road names and tick directions at crossings.
+- `tools/roads_download.py`, then `tools/roads_add.py`: refresh the road data or add it for a new town.
+
+If parts run at the same time, give each its own port, 10 apart. These are computer checks; they don't replace a real walk.
 
 ## Job 1: make the Meta glasses help when they are connected
 
@@ -55,15 +84,16 @@ Checked by replaying recorded walks and by testing about 2,160 different crossin
 
 - The iPhone reports how far out its compass may be. The app ignored that, so the position drifted with every step when the compass went wrong. Now, over 30 degrees, `trustedHeading()` uses the last good direction, the gyroscope and the GPS walking direction, and GPS counts for more. It goes back to the compass after 3 seconds at 20 degrees or less. The log has `compass_unreliable` and `compass_ok`.
 - The iPhone gives `rotationRate` alpha, beta, gamma about x, y, z, not z, x, y as the web standard says. `yawIn()` had the wrong order, so `hasTurned()` was unreliable too. Android keeps the standard order and has not been tested.
-- Tested by replaying recorded walks. Not yet tried on a real street.
+- Tested by replaying recorded walks and on simulated walks: with the compass 60 degrees off and a warning, 90% of positions were within 4 m, against 17 m before. Not yet tried on a real street.
 
 ## Known problems, not started
 
 Ask the user before starting these.
 
 - Yaizu has no `walk_yaizu.json`, so it has no routes along pavements and no route-based road warnings. The programs that build the data are not in this repository; comments in the code mention `scripts/77_walk_network.py`, which may be on this computer.
-- The position follows the compass when the phone points a different way from the walking direction, and drifted 41 m from a good GPS signal before correcting itself.
-- That drift can cancel a correct arrival (`arrival_undone`).
+- If the compass is wrong and the phone gives no warning, the position still drifts. Android gives no warning at all.
+- While the compass is unreliable, ticks and left/right follow the walking direction, not the way the phone points.
+- A correct arrival can be cancelled (`arrival_undone`). In one export the compass was fine but the app kept counting steps while GPS showed the person almost still at the door. The cause is not confirmed.
 - After the app is reopened, it can take about 12 seconds to drop an old position.
 - When a door is behind you at the start, only the ticks show it. Nothing is said.
 
