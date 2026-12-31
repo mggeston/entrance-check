@@ -1,0 +1,23 @@
+--- a/waychain.js
++++ b/waychain.js
+@@ -1236,6 +1236,11 @@
+ const gpsStays = d => { const p = gpsMean(3600); return !!p && (gpsAtDoor(d, 6) || p.still && Math.hypot(p.x - d.x, p.y - d.y) < 9); };      // arrived, and good GPS says you are still there
+ const nearDoor = (d, e) => { const p = gpsMean(3600); return !!p && p.still && Math.hypot(e.x - d.x, e.y - d.y) < 7 && gpsAtDoor(d, 6); };
+ function gpsShort(d) { const p = gpsMean(2500); return !!p && !p.still && S.gps.spd > 0.4 && Math.hypot(p.x - d.x, p.y - d.y) > 5 + S.gps.spd * 1.2; }      // still walking, and good GPS says there is a way to go
++function leftDoor(dist, d, now) {      // arrived: only cancelled when you are walking and both the app and GPS put you well away from the door
++  const g = S.gps, ok = g && now - g.t < 5000 && g.acc <= 15, walking = stepTimes.filter(v => now - v < 4000).length >= 5; let away = walking && dist > 8;
++  if (away && ok) { const [x, y] = ll2xy(g.lat, g.lon); away = Math.hypot(x - d.x, y - d.y) > 8 && !(g.spd < 0.5); } else if (away) away = dist > 15;      // no good GPS: a longer way before believing it
++  if (!away) { G.awayT = 0; return false; } if (!G.awayT) G.awayT = now; return now - G.awayT >= 2000;
++}
+ function tickLoop() {
+   if (!G.active) return;
+   const now = Date.now(), d = G.door;
+@@ -1249,7 +1254,7 @@
+   if (now - (G.lastEstRec || 0) > 1000) { G.lastEstRec = now; rec("est", [now, +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]); }
+   const moved = PF.stepsSinceReset > 2 || now - G.t0 > 8000;
+   if (moved && !R.road) G.minDist = Math.min(G.minDist, dist);
+-  if (G.arrived && dist > 4 && !gpsStays(d)) { G.arrived = false; G.minDist = dist; logEv("arrival_undone", +dist.toFixed(1)); }
++  if (G.arrived && leftDoor(dist, d, now) && !gpsStays(d)) { G.arrived = false; G.minDist = dist; logEv("arrival_undone", +dist.toFixed(1)); }
+   if (!G.arrived && !soundHeld() && now + 100 >= nextTick) {
+     if (nextTick < now - 50) nextTick = now;
+     beep(pitchFor(rb), 0.07, SPEAKING ? TICK_VOL_TALK : TICK_VOL, Math.max(0, (nextTick - now) / 1000), "triangle", "tick " + Math.round(rb) + "deg" + " " + near.toFixed(1) + "m gap" + tickGap(near));

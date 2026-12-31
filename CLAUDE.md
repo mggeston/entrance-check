@@ -2,7 +2,9 @@
 
 ## Start here
 
-- Live version: build `device-51` (31 December 2026). Everything so far is on `main`. Run `git pull` first.
+- Live version: build `device-51` (31 December 2026). Run `git pull` first.
+- Build `device-52` is finished but not live. It is waiting for more confirmed doors. Read `notes/build-52.md`.
+- Read `notes/README.md` for the full list, and `notes/decisions.md` before suggesting changes.
 - The user is not a programmer. Do Job 2 first because it is quick and everything else depends on it, then Job 1, their top priority.
 - Next real check: a walk with build 51 or later, then look in the export for `compass_unreliable`, `compass_ok` and the glasses messages.
 - Ask before pushing to `main`: it goes live at once. Work on a branch until the user agrees.
@@ -33,6 +35,9 @@ Needs Node. Run `npm install --no-save playwright` and `npx playwright install c
 
 - `node tools/simulate.js 9800 0` (then parts 1, 2 and 3): made-up walks with compass faults, where the true position is known.
 - `node tools/replay.js <walk export> 9200 0 6` (then parts 1, 2 and 3): recorded walks. The user has the export; keep it outside this folder.
+- `node tools/gps_test.js 9900 0` (then parts 1 and 2): simulated walks with GPS right and wrong, old against new. About 4 minutes a part.
+- `node tools/arrivals_test.js 9800 0` (then parts 1 and 2): how far away people were when each arrival message was said.
+- `python3 tools/doors.py <walk export>` and `node tools/doors_replay.js 9700 <walk export>`: how far out GPS, the old version and the new version were at each confirmed door.
 - `node tools/audit.js 8801 ely,stalbans 20000`: road names and tick directions at crossings.
 - `tools/roads_download.py`, then `tools/roads_add.py`: refresh the road data or add it for a new town.
 
@@ -93,7 +98,7 @@ Ask the user before starting these.
 - Yaizu has no `walk_yaizu.json`, so it has no routes along pavements and no route-based road warnings. The programs that build the data are not in this repository; comments in the code mention `scripts/77_walk_network.py`, which may be on this computer.
 - If the compass is wrong and the phone gives no warning, the position still drifts. Android gives no warning at all.
 - While the compass is unreliable, ticks and left/right follow the walking direction, not the way the phone points.
-- A correct arrival can be cancelled (`arrival_undone`). In one export the compass was fine but the app kept counting steps while GPS showed the person almost still at the door. The cause is not confirmed.
+- A correct arrival can be cancelled (`arrival_undone`), because the app's own estimate wanders more than 4 m from the door. A fix exists but the user set it aside: `notes/arrival-fix.md`.
 - After the app is reopened, it can take about 12 seconds to drop an old position.
 - When a door is behind you at the start, only the ticks show it. Nothing is said.
 

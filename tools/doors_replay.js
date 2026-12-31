@@ -1,0 +1,18 @@
+// node tools/doors_replay.js 9700 <walk export> [runs]  -> replays every guided walk that ended at a confirmed door in the old and new version: how far each ends from the door.
+// OLD and NEW can name other folders. Prints door names, so keep the output out of this repository.
+const L=require('./lib.js'),fs=require('fs'),path=require('path');const P=+process.argv[2],d=JSON.parse(fs.readFileSync(process.argv[3])),N=+process.argv[4]||8,root=path.join(__dirname,'..');
+const OLD=process.env.OLD||path.join(root,'..','waychain-old'),NEW=process.env.NEW||root,med=a=>a.slice().sort((x,y)=>x-y)[a.length>>1];
+const areas=fs.readdirSync(root).filter(f=>/^guide_data.*\.json$/.test(f)).map(f=>({k:f.replace(/^guide_data_?|\.json$/g,'')||'stalbans',o:JSON.parse(fs.readFileSync(path.join(root,f))).origin}));
+const areaOf=o=>areas.slice().sort((a,b)=>Math.hypot(a.o.lat-o.lat,a.o.lon-o.lon)-Math.hypot(b.o.lat-o.lat,b.o.lon-o.lon))[0].k;
+(async()=>{const srv=[L.serve(OLD,P),L.serve(NEW,P+1)],b=await L.chromium.launch({args:['--autoplay-policy=no-user-gesture-required']}),c=await b.newContext({userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)'});const all=[];
+for(const s of d.sessions)for(const a of s.attempts){const r=a.result||{};if(r.outcome!=='user_at_door'||!r.same_as_target)continue;const Ls=[s.free,...s.attempts.map(x=>x.log)],get=k=>Ls.flatMap(l=>(l[k]||[]).map(r=>typeof r==='number'?[r]:r)),T0=Date.parse(a.started),T1=Date.parse(r.t);
+ const ev=[...get('gps').map(r=>['g',...r]),...get('step').map(r=>['s',...r]),...get('hd').map(r=>['h',...r]),...get('rot').map(r=>['r',...r]),...get('acc').map(r=>['a',...r])].filter(e=>e[1]>T0-20000&&e[1]<T1).sort((x,y)=>x[1]-y[1]);const row=[];
+ for(const v of [0,1]){const out=[];for(let k=0;k<N;k+=4)out.push(...await Promise.all([1,2,3,4].map(async j=>{const p=await L.open(c,P+v,areaOf(a.origin));await p.mouse.click(5,5);await p.waitForFunction(()=>Waychain.S.started,null,{timeout:8000});
+  const z=await p.evaluate(({ev,T0,id,ll,seed})=>{const W=Waychain;let q=seed*7919+1;Math.random=()=>(q=q*16807%2147483647)/2147483647;__sim.t=ev[0][1];__sim.on=true;W.PF.P=null;let acc=[0,-6,-7.6],st=false;const D=W.doorsList().find(x=>x.id===id);
+   for(const e of ev){__sim.to(e[1]);if(!st&&e[1]>=T0&&D){st=true;W.startGuide(D)}
+    if(e[0]==='a'){const m=Math.hypot(e[3],e[4],e[5])||1;acc=[e[3]/m*9.8,e[4]/m*9.8,e[5]/m*9.8]}else if(e[0]==='r'){const x=new Event('devicemotion');x.accelerationIncludingGravity={x:acc[0],y:acc[1],z:acc[2]};x.rotationRate={alpha:e[2],beta:e[3],gamma:e[4]};dispatchEvent(x)}
+    else if(e[0]==='h'){for(let i=0;i<4;i++){const x=new Event('deviceorientation');Object.assign(x,{beta:e[5],gamma:e[6],alpha:0,webkitCompassHeading:e[4],webkitCompassAccuracy:e[3]});dispatchEvent(x)}}else if(e[0]==='s')W.onStep(e[1]);else W.onGps({coords:{latitude:e[2],longitude:e[3],accuracy:e[4],speed:e[5],heading:e[6]}})}
+   const m=W.PF.est(),u=W.ll2xy(...ll);return Math.hypot(m.x-u[0],m.y-u[1])},{ev,T0,id:a.door.id,ll:[a.door.lat,a.door.lon],seed:k+j});await p.close();return z})));row.push(out)}
+ all.push(row.map(med));console.log(r.t.slice(0,16),a.door.name.slice(0,26).padEnd(26),row.map((o,v)=>(v?'new ':'old ')+med(o).toFixed(1)+' m (worst '+Math.max(...o).toFixed(1)+')').join('   '))}
+if(all.length)console.log('\n'+all.length+' doors. Typical: old '+med(all.map(r=>r[0])).toFixed(1)+' m, new '+med(all.map(r=>r[1])).toFixed(1)+' m. New nearer at '+all.filter(r=>r[1]<r[0]).length+', further at '+all.filter(r=>r[1]>r[0]).length+'.');
+await b.close();srv.forEach(x=>x.close())})().catch(e=>{console.log(e.message.slice(0,400));process.exit(1)});
