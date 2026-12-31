@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-50";
+const BUILD = "device-51";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -106,8 +106,31 @@ function setHeading(h, acc) {
   const a = 0.25, x = Math.sin(rad(h)), y = Math.cos(rad(h));
   headX = headX == null ? x : headX + a * (x - headX); headY = headY == null ? y : headY + a * (y - headY);
   S.headRaw = (deg(Math.atan2(headX, headY)) + 360) % 360; S.headAcc = acc;
-  S.heading = S.headRaw;
+  S.heading = trustedHeading(S.headRaw, acc, t);
   if (t - (S.lastHeadRec || 0) > 200) { S.lastHeadRec = t; rec("hd", [t, Math.round(S.heading), acc == null ? null : Math.round(acc), Math.round(S.headRaw), S.tilt ? S.tilt[0] : null, S.tilt ? S.tilt[1] : null, S.alpha == null ? null : Math.round(S.alpha)]); }
+}
+// ---- an unreliable compass (device-51). The iPhone says how far out its compass may be. In 15 minutes of recorded walks it was typically 10 degrees from the
+// walking direction when that was 10, and 57 when it was over 50 (metal or wiring nearby). The position follows the compass with every step, so it drifted
+// 41 m from a good GPS signal. Now, while the compass is unreliable: the direction from just before, turned by what the gyroscope measures, and
+// pulled towards the way GPS says you walk. The compass as it was is still recorded (headRaw).
+const CM = { bad: false, h: 0, yaw: 0, okT: 0, log: [] }, CM_BAD = 30, CM_OK = 20, CM_OK_MS = 3000, CM_BACK_MS = 2000;
+const mod360 = a => (a % 360 + 360) % 360, gyroLive = t => yawT && t - yawT < 1000;
+function trustedHeading(raw, acc, t) {
+  const poor = acc != null && (acc < 0 || acc > (CM.bad ? CM_OK : CM_BAD));
+  if (!CM.bad) {
+    if (!poor) { const l = CM.log; if (!l.length || t - l[l.length - 1][0] > 200) { l.push([t, raw, yawSum]); while (l.length > 1 && t - l[1][0] >= CM_BACK_MS) l.shift(); } return raw; }
+    const o = CM.log.length && t - CM.log[CM.log.length - 1][0] < 5000 ? CM.log[0] : [t, raw, yawSum];      // it goes wrong a little before it says so
+    CM.bad = true; CM.okT = 0; CM.h = mod360(o[1] + (gyroLive(t) ? yawSum - o[2] : 0)); CM.yaw = yawSum; logEv("compass_unreliable", { acc: Math.round(acc), compass: Math.round(raw), using: Math.round(CM.h) });
+  }
+  if (poor) CM.okT = 0; else if (!CM.okT) CM.okT = t;
+  CM.h = mod360(CM.h + yawSum - CM.yaw); CM.yaw = yawSum;
+  if (CM.okT && t - CM.okT >= CM_OK_MS) { CM.bad = false; CM.log.length = 0; stepHeads.length = 0; stepLog.length = 0; logEv("compass_ok", { compass: Math.round(raw), was_using: Math.round(CM.h) }); return raw; }
+  return CM.h;
+}
+function headingFromGps(g) {      // only while walking steadily and straight: then the way you walk is the way you face
+  if (!CM.bad || g.hdg == null || !(g.hdg >= 0) || !(g.spd >= 0.6 && g.spd <= 2.5) || g.acc > 12 || stepTimes.filter(v => g.t - v < 2500).length < 3) return;
+  const y = yawSince(g.t - 3000); if (y != null && Math.abs(y) > 30) return;
+  CM.h = mod360(CM.h + (y == null ? 0.6 : 0.35) * norm180(g.hdg - CM.h));
 }
 function onOrient(e) { if (e.beta != null) S.tilt = [Math.round(e.beta), Math.round(e.gamma)]; if (e.alpha != null) S.alpha = e.alpha;
   if (e.webkitCompassHeading != null && e.webkitCompassHeading >= 0) { S.lastOrientT = Date.now(); S.headSrc = "compass"; setHeading(e.webkitCompassHeading, e.webkitCompassAccuracy); } }
@@ -328,8 +351,9 @@ const PF = {
         p.hb = gauss() * 8; p.s = 1 + gauss() * 0.12; p.bx = p.by = 0; p.w = 0.3 / n; });
       stepLog.length = 0; this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0]; this.lastReset = { t: Date.now(), why: "lost: some guesses restarted from GPS" }; logEv("reset_lost", { gap_m: +gap.toFixed(1), claimed_m: +m0.sd.toFixed(1), gps_acc_m: Math.round(g.acc) });
     }
+    // GPS counts for more while the compass is unreliable
     this.P.forEach(p => { p.bx += gauss() * 0.4; p.by += gauss() * 0.4;
-      const d2 = (p.x + p.bx - x) ** 2 + (p.y + p.by - y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) ** 0.15 + 1e-6; });
+      const d2 = (p.x + p.bx - x) ** 2 + (p.y + p.by - y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) ** (CM.bad ? 0.4 : 0.15) + 1e-6; });
     this.norm();
   },
   step(h, len) {
@@ -547,7 +571,7 @@ function streetNear(x, y, maxD = 20, namedOnly = false) {
   return best;
 }
 function learnCompass() {
-  if (!PF.ready() || S.headRaw == null || stepHeads.length < 6) return;
+  if (!PF.ready() || S.headRaw == null || CM.bad || stepHeads.length < 6) return;
   const last = stepHeads.slice(-6); if (Math.max(...last.map(v => Math.abs(norm180(v - last[5])))) > 12) return;  // only steady straight walking
   const e = PF.est(); if (e.sd > 8) return;
   const s = streetNear(e.x, e.y, 15); if (!s) return;
@@ -733,8 +757,8 @@ function announceRoute(first) {     // only at the start: door, distance, and th
 }
 // ---- turning: the gyroscope says how far you have turned (right is +); the compass stands in if there is no gyroscope
 const YAW = []; let yawSum = 0, yawT = 0, yawLog = 0;
-function yawIn(e, t) { const r = e.rotationRate, a = e.accelerationIncludingGravity; if (!r || r.alpha == null || !a) return; const m = Math.hypot(a.x, a.y, a.z) || 1, ios = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? -1 : 1;
-  const up = ios * (r.beta * a.x + r.gamma * a.y + r.alpha * a.z) / m; if (yawT && t - yawT < 250) yawSum -= up * (t - yawT) / 1000; yawT = t; if (!YAW.length || t - YAW[YAW.length - 1][0] > 90) { YAW.push([t, yawSum]); if (YAW.length > 300) YAW.shift(); }
+function yawIn(e, t) { const r = e.rotationRate, a = e.accelerationIncludingGravity; if (!r || r.alpha == null || !a) return; const m = Math.hypot(a.x, a.y, a.z) || 1, ios = /iPhone|iPad|Macintosh/.test(navigator.userAgent);      // the iPhone gives alpha, beta, gamma about x, y, z; others about z, x, y (checked against the compass on recorded turns: 3 degrees out, 44 the other way)
+  const up = (ios ? -(r.alpha * a.x + r.beta * a.y + r.gamma * a.z) : r.beta * a.x + r.gamma * a.y + r.alpha * a.z) / m; if (yawT && t - yawT < 250) yawSum -= up * (t - yawT) / 1000; yawT = t; if (!YAW.length || t - YAW[YAW.length - 1][0] > 90) { YAW.push([t, yawSum]); if (YAW.length > 300) YAW.shift(); }
   const o = yawSince(t - 2500); if (o != null && Math.abs(o) > 50 && t - yawLog > 3000) { yawLog = t; logEv("turn_detected", { deg: Math.round(o), by: "gyroscope" }); } }
 function yawSince(t) { if (!YAW.length || Date.now() - YAW[YAW.length - 1][0] > 1000) return null; const o = YAW.find(v => v[0] >= t) || YAW[0]; return yawSum - o[1]; }
 const HH = []; setInterval(() => { if (S.heading != null) { HH.push([Date.now(), S.heading]); if (HH.length > 150) HH.shift(); } }, 200);
@@ -924,7 +948,7 @@ function onGps(p) {
   const t = Date.now(), c = p.coords;
   S.gps = { t, lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, hdg: c.heading };
   rec("gps", [t, +c.latitude.toFixed(7), +c.longitude.toFixed(7), Math.round(c.accuracy * 10) / 10, c.speed == null ? null : +c.speed.toFixed(2), c.heading == null ? null : Math.round(c.heading)]);
-  motionCheck(); if (GD) { gpsMotion(S.gps); PF.gps(S.gps); }
+  headingFromGps(S.gps); motionCheck(); if (GD) { gpsMotion(S.gps); PF.gps(S.gps); }
 }
 function onStep(t) {
   S.steps++; rec("step", t); stepTimes.push(t); if (stepTimes.length > 30) stepTimes.shift();

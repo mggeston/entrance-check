@@ -38,7 +38,7 @@ What to do:
 
 ## Job 2: check the iPhone app gets the latest web files
 
-Find out whether the iPhone app loads the web address above or has its own copy of `index.html`, `waychain.js` and the data files. If it has its own copy, update it from `main` and rebuild. An export from the phone should then say `device-50` or later.
+Find out whether the iPhone app loads the web address above or has its own copy of `index.html`, `waychain.js` and the data files. If it has its own copy, update it from `main` and rebuild. An export from the phone should then say `device-51` or later.
 
 ## Already done: road crossings (device-49 and device-50)
 
@@ -50,6 +50,12 @@ Routes that passed a side road announced the main street instead, and the ticks 
 - At side roads the app says "Continue straight".
 
 Checked by replaying recorded walks and by testing about 2,160 different crossings in six towns: none had ticks more than 50 degrees off the way over the road. Not yet tried on a real street. Keep this behaviour.
+
+## Already done: position drift (device-51)
+
+- The iPhone reports how far out its compass may be. The app ignored that, so the position drifted with every step when the compass went wrong. Now, over 30 degrees, `trustedHeading()` uses the last good direction, the gyroscope and the GPS walking direction, and GPS counts for more. It goes back to the compass after 3 seconds at 20 degrees or less. The log has `compass_unreliable` and `compass_ok`.
+- The iPhone gives `rotationRate` alpha, beta, gamma about x, y, z, not z, x, y as the web standard says. `yawIn()` had the wrong order, so `hasTurned()` was unreliable too. Android keeps the standard order and has not been tested.
+- Tested by replaying recorded walks. Not yet tried on a real street.
 
 ## Known problems, not started
 
