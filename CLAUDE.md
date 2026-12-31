@@ -38,18 +38,24 @@ What to do:
 
 ## Job 2: check the iPhone app gets the latest web files
 
-Find out whether the iPhone app loads the web address above or has its own copy of `index.html`, `waychain.js` and the data files. If it has its own copy, update it from `main` and rebuild. An export from the phone should then say `device-49` or later.
+Find out whether the iPhone app loads the web address above or has its own copy of `index.html`, `waychain.js` and the data files. If it has its own copy, update it from `main` and rebuild. An export from the phone should then say `device-50` or later.
 
-## Already done in device-49
+## Already done: road crossings (device-49 and device-50)
 
-Routes that passed an unnamed side road announced the main street instead, and the ticks pointed across it. `roadCrossed()` now works out which road is really crossed, and `notOverStreet()` stops the ticks pointing over the street being walked along. At side roads the app says "Continue straight". Tested by replaying recorded walks, not yet on a real street. Keep this behaviour.
+Routes that passed a side road announced the main street instead, and the ticks pointed across it. Now:
+
+- `roads` in each `guide_data*.json` (all towns except Yaizu) has every road for vehicles, named or not. It comes from Overture Maps release 2026-12-16 (theme transportation, type segment), cut to the walking map's area. The older `streets` list is unchanged and other features still use it.
+- `roadCrossed()` picks the road whose line the route really cuts. It returns null when the route only brushes the edge of a crossing.
+- `notOverStreet()` stops the ticks pointing over the street being walked along.
+- At side roads the app says "Continue straight".
+
+Checked by replaying recorded walks and by testing about 2,160 different crossings in six towns: none had ticks more than 50 degrees off the way over the road. Not yet tried on a real street. Keep this behaviour.
 
 ## Known problems, not started
 
 Ask the user before starting these.
 
-- Many roads are missing from `streets` in the `guide_data*.json` files, though their names are in `corners`. It looks as if only streets near a mapped door were kept. The programs that build the data are not in this repository; comments in the code mention a `scripts/` folder, for example `scripts/77_walk_network.py`, which may be on this computer.
-- Yaizu has no `walk_yaizu.json`, so it has no route-based road warnings.
+- Yaizu has no `walk_yaizu.json`, so it has no routes along pavements and no route-based road warnings. The programs that build the data are not in this repository; comments in the code mention `scripts/77_walk_network.py`, which may be on this computer.
 - The position follows the compass when the phone points a different way from the walking direction, and drifted 41 m from a good GPS signal before correcting itself.
 - That drift can cancel a correct arrival (`arrival_undone`).
 - After the app is reopened, it can take about 12 seconds to drop an old position.
