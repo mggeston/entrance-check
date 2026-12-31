@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-51";
+const BUILD = "device-52";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -113,10 +113,10 @@ function setHeading(h, acc) {
 // walking direction when that was 10, and 57 when it was over 50 (metal or wiring nearby). The position follows the compass with every step, so it drifted
 // 41 m from a good GPS signal. Now, while the compass is unreliable: the direction from just before, turned by what the gyroscope measures, and
 // pulled towards the way GPS says you walk. The compass as it was is still recorded (headRaw).
-const CM = { bad: false, h: 0, yaw: 0, okT: 0, log: [] }, CM_BAD = 30, CM_OK = 20, CM_OK_MS = 3000, CM_BACK_MS = 2000;
+const CM = { bad: false, doubt: false, h: 0, yaw: 0, okT: 0, log: [] }, CM_BAD = 30, CM_OK = 20, CM_OK_MS = 3000, CM_BACK_MS = 2000;
 const mod360 = a => (a % 360 + 360) % 360, gyroLive = t => yawT && t - yawT < 1000;
 function trustedHeading(raw, acc, t) {
-  const poor = acc != null && (acc < 0 || acc > (CM.bad ? CM_OK : CM_BAD));
+  const poor = CM.doubt || acc != null && (acc < 0 || acc > (CM.bad ? CM_OK : CM_BAD));
   if (!CM.bad) {
     if (!poor) { const l = CM.log; if (!l.length || t - l[l.length - 1][0] > 200) { l.push([t, raw, yawSum]); while (l.length > 1 && t - l[1][0] >= CM_BACK_MS) l.shift(); } return raw; }
     const o = CM.log.length && t - CM.log[CM.log.length - 1][0] < 5000 ? CM.log[0] : [t, raw, yawSum];      // it goes wrong a little before it says so
@@ -308,6 +308,55 @@ function cornerCheck() {
   stepLog.length = 0;
 }
 
+// ---- how far to trust GPS (device-52). GPS used to count for the same small amount whether it was right or wrong. Now each reading gets a trust from 0 to 1:
+// the accuracy it claims, and whether the distance it moved fits its own speed reading and the steps counted. Disagreements are logged as "doubt", never spoken.
+const GH = [], TR = { v: 0, jumpT: 0, log: {} };      // GH = the last 6 seconds of GPS readings
+function doubt(what, info) { const t = Date.now(); if (t - (TR.log[what] || 0) < 15000) return; TR.log[what] = t; logEv("doubt", Object.assign({ about: what }, info)); }
+const clamp01 = v => Math.max(0, Math.min(1, v));
+function gpsTrust(g) {
+  const last = GH[GH.length - 1]; if (last && g.t <= last.t) return TR.v; GH.push(g); while (GH.length && g.t - GH[0].t > 6500) GH.shift();
+  if (GH.length < 4 || !GD) return TR.v = 0;
+  const P = GH.map(q => ll2xy(q.lat, q.lon)), n = P.length - 1, moved = Math.hypot(P[n][0] - P[0][0], P[n][1] - P[0][1]), hasV = GH.every(q => q.spd != null && q.spd >= 0);
+  let bySpeed = 0; for (let i = 1; i <= n; i++) bySpeed += (hasV ? GH[i].spd : 0) * (GH[i].t - GH[i - 1].t) / 1000;
+  const live = motionLive(), steps = stepTimes.filter(v => v > GH[0].t).length, bySteps = steps * strideNow(), hop = Math.hypot(P[n][0] - P[n - 1][0], P[n][1] - P[n - 1][1]), dt = (g.t - GH[n - 1].t) / 1000;
+  if (hop > 6 + 2.2 * dt && !(g.spd > 2.5) && !(g.acc <= 8 && GH[n - 1].acc > 1.4 * g.acc)) {      // not when GPS is only settling: better accuracy than a moment ago
+    TR.jumpT = g.t; doubt("gps_jumped", { m: +hop.toFixed(1), acc: Math.round(g.acc) }); }
+  let v = clamp01((13 - g.acc) / 6);                                                // 7 m or better: full, 13 m or worse: none
+  v *= hasV ? clamp01(1 - (moved - bySpeed - 3) / 5) : live ? 0.6 : 0.3;
+  if (live) { const extra = moved - bySteps; v *= clamp01(1 - (extra - 4) / 5); if (extra > 8 && !(g.spd > 2.5)) doubt("gps_moved_without_steps", { m: +moved.toFixed(1), steps }); }
+  if (g.t - TR.jumpT < 6000) v *= 0.2;
+  return TR.v = v;
+}
+const gpsNow = () => { const g = GH[GH.length - 1]; return g && Date.now() - g.t < 4000 ? g : null; };
+// metres each step really covers, by GPS speed. Small steps at a door cover little. Where GPS can't say: this person's own usual step.
+let paceSaved = 0;
+function stepLen() {
+  const s = strideNow(), t = Date.now(), g = gpsNow(); if (!g || TR.v < 0.5 || t - g.t > 2500) return s;
+  const w = GH.filter(q => t - q.t < 4500 && q.spd != null && q.spd >= 0), n = stepTimes.filter(v => t - v < 4500).length; if (w.length < 3 || n < 2) return s;
+  const v = w.reduce((q, z) => q + z.spd, 0) / w.length * 1.1, L = v * 4.5 / n;      // GPS speed reads about 10% low against GPS distance on recorded walks
+  if (n >= 6 && v > 0.7 && v < 2.2) {      // steady walking: learn this person's step and keep it for next time
+    const k = prefs.step_gps || 1; prefs.step_gps = Math.max(0.65, Math.min(1.3, k + 0.03 * (L / (s / k) - k))); prefs.step_gps_n = (prefs.step_gps_n || 0) + 1;
+    if (t - paceSaved > 20000) { paceSaved = t; savePrefs(); logEv("step_learned", { m: +strideNow().toFixed(2), scale: +prefs.step_gps.toFixed(2), steps: prefs.step_gps_n }); } }
+  return Math.max(0.1, Math.min(s * 1.15, 0.25 * s + 0.75 * L));
+}
+// the way you walk (GPS) against the way the compass says. Steady disagreement: if the compass turned and the gyroscope did not, the compass is wrong, even with no
+// warning from the phone. Otherwise the phone is held at an angle: the steps are turned to match, and the ticks still follow the phone.
+const WK = { off: 0, D: [], ok: null, back: 0 };
+const cmean = A => deg(Math.atan2(A.reduce((q, a) => q + Math.sin(rad(a)), 0), A.reduce((q, a) => q + Math.cos(rad(a)), 0)));
+function walkCheck(g) {
+  if (S.headRaw == null || S.headSrc !== "compass") return;
+  if (CM.bad) { WK.D.length = 0; WK.off = 0; if (CM.doubt) { WK.back = Math.abs(norm180(S.headRaw - CM.h)) < 20 ? WK.back + 1 : 0; if (WK.back >= 5) { CM.doubt = false; WK.back = 0; } } return; }
+  if (g.hdg == null || !(g.hdg >= 0) || !(g.spd >= 0.7 && g.spd <= 2.5) || TR.v < 0.6 || stepTimes.filter(v => g.t - v < 2500).length < 3) return;
+  const y = yawSince(g.t - 3000); if (y != null && Math.abs(y) > 25) { WK.D.length = 0; return; }
+  const d = norm180(g.hdg - S.headRaw); WK.D.push(d); if (WK.D.length > 8) WK.D.shift();
+  if (WK.off && WK.D.length >= 3 && WK.D.slice(-3).every(v => Math.abs(norm180(v - WK.off)) > 30)) WK.off = 0;
+  if (WK.D.length < 6) return; const m = cmean(WK.D), steady = WK.D.every(v => Math.abs(norm180(v - m)) < 22); if (!steady) return;
+  if (Math.abs(m) < 20) { WK.off = 0; WK.ok = { raw: S.headRaw, yaw: yawSum, t: g.t }; return; }
+  if (Math.abs(m) < 30) return;
+  const o = WK.ok, slip = o && gyroLive(g.t) && g.t - o.t < 60000 ? norm180(S.headRaw - o.raw - (yawSum - o.yaw)) : null;
+  if (slip != null && Math.abs(norm180(slip + m)) < 25) { CM.bad = CM.doubt = true; CM.okT = 0; CM.h = mod360(S.headRaw + m); CM.yaw = yawSum; WK.D.length = 0; WK.back = 0; WK.off = 0; doubt("compass", { off_by: Math.round(-m) }); return; }
+  if (!WK.off) doubt("phone_at_an_angle", { deg: Math.round(-m) }); WK.off = m;
+}
 const PF = {
   P: null, stepsSinceReset: 0, lastReset: null, lastGpsUse: 0,
   raw: null,      // set while GPS is followed directly: the position itself, its claimed error and its time
@@ -331,6 +380,7 @@ const PF = {
     this.lastReset = { t: g.t, why: "following GPS: no motion data" }; rec("est", [Date.now(), +x.toFixed(2), +y.toFixed(2), +acc.toFixed(2)]);
   },
   gps(g) {
+    const trust = gpsTrust(g);
     if (g.acc > 40) return;
     MO.good = g; if (!MO.on) { this.follow(g); return; }
     const [x, y] = ll2xy(g.lat, g.lon);
@@ -342,8 +392,9 @@ const PF = {
     // each guess carries its own idea of the GPS offset (GPS on a high street is often 10 m out in the same direction for minutes)
     const sd = Math.max(g.acc, 5);
     this.farGap = 0; const m0 = this.est(), gap = Math.hypot(m0.x - x, m0.y - y), held = /^at_door/.test(this.lastReset && this.lastReset.why) && this.stepsSinceReset < 40;
-    this.far = g.acc <= 20 && !held && gap > Math.max(15, 2 * g.acc + 2 * m0.sd) ? (this.far || 0) + 1 : 0; this.farGap = this.far ? gap : 0;
-    if (this.far >= 5) {
+    this.far = g.acc <= 20 && !held && gap > (trust > 0.6 ? Math.max(9, g.acc + m0.sd) : Math.max(15, 2 * g.acc + 2 * m0.sd)) ? (this.far || 0) + 1 : 0; this.farGap = this.far ? gap : 0;
+    if (this.far) doubt("position", { gap_m: +gap.toFixed(1), gps_acc_m: Math.round(g.acc), gps_trust: +trust.toFixed(2) });
+    if (this.far >= (trust > 0.6 ? 3 : 5)) {
       this.far = this.farGap = 0; const n = Math.round(this.P.length * 0.3), s0 = Math.max(g.acc, 10); this.norm();
       this.P.sort((a, b) => a.w - b.w); let keep = 0; this.P.forEach((p, i) => { if (i >= n) keep += p.w; });
       this.P.forEach((p, i) => { if (i >= n) { p.w *= 0.7 / keep; return; }
@@ -351,9 +402,10 @@ const PF = {
         p.hb = gauss() * 8; p.s = 1 + gauss() * 0.12; p.bx = p.by = 0; p.w = 0.3 / n; });
       stepLog.length = 0; this.stepsSinceReset = 0; this.U = [0, 0]; this.Dused = [0, 0]; this.lastReset = { t: Date.now(), why: "lost: some guesses restarted from GPS" }; logEv("reset_lost", { gap_m: +gap.toFixed(1), claimed_m: +m0.sd.toFixed(1), gps_acc_m: Math.round(g.acc) });
     }
-    // GPS counts for more while the compass is unreliable
-    this.P.forEach(p => { p.bx += gauss() * 0.4; p.by += gauss() * 0.4;
-      const d2 = (p.x + p.bx - x) ** 2 + (p.y + p.by - y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) ** (CM.bad ? 0.4 : 0.15) + 1e-6; });
+    // GPS counts for more the more it can be trusted, and while the compass is unreliable
+    const more = clamp01((trust - 0.3) / 0.7), jumped = g.t - TR.jumpT < 6000, pow = jumped ? 0.08 : Math.max(CM.bad ? 0.4 : 0.15, 0.15 + 0.35 * more), k = 1 - 0.2 * more;
+    this.P.forEach(p => { p.bx *= k; p.by *= k; p.bx += gauss() * 0.4; p.by += gauss() * 0.4;
+      const d2 = (p.x + p.bx - x) ** 2 + (p.y + p.by - y) ** 2; p.w *= Math.exp(-0.5 * d2 / (sd * sd)) ** pow + 1e-6; });
     this.norm();
   },
   step(h, len) {
@@ -361,8 +413,9 @@ const PF = {
     this.stepsSinceReset += len == null ? 1 : len / strideNow();
     if (len == null) { const s0 = strideNow(), ux = Math.sin(rad(h)), uy = Math.cos(rad(h));
       this.U[0] += ux; this.U[1] += uy; this.Dused[0] += s0 * ux; this.Dused[1] += s0 * uy; }
+    const LS = len == null ? stepLen() : 0;
     for (const p of this.P) {
-      const hh = rad(h + p.hb + gauss() * 4), L = len == null ? strideNow() * p.s * (1 + gauss() * 0.06) : len * (1 + gauss() * 0.08);
+      const hh = rad(h + p.hb + gauss() * 4), L = len == null ? LS * p.s * (1 + gauss() * 0.06) : len * (1 + gauss() * 0.08);
       p.x += L * Math.sin(hh); p.y += L * Math.cos(hh);
       if (inBuilding(p.x, p.y)) p.w *= 0.02; else if (NET_POS && NW && !cellAt(p.x, p.y)) p.w *= 0.4;   // off the walkable network: less likely (off since device-28)
     }
@@ -930,9 +983,9 @@ function stageNow() {        // MAIN while guiding with a road still to cross: w
   return `${G.door.name} is ${w}, ${spoken(a.total)}. It ${sureAcross(z, posErr(PF.est())) ? "is" : "may be"} across ${roadName(z.road, z.side)}.`;
 }
 
-// ================================================================ stride (no calibration, never from GPS)
+// ================================================================ stride (since device-52 also learnt from GPS, only while GPS can be trusted: see stepLen)
 // Average adult stride, adjusted for walking pace: quicker steps are usually longer
-// (stride ~ 0.36 + 0.19 x steps per second, a common published fit). The only thing ever learnt is a small
+// (stride ~ 0.36 + 0.19 x steps per second, a common published fit). Also learnt is a small
 // overall scale, and only from reliable evidence: the known distance between two surveyed doors you confirmed
 // with I'M AT THE DOOR, walked fairly straight with no other position fix in between.
 const stepHeads = [], stepTimes = [];
@@ -942,18 +995,18 @@ function cadence() {
   const c = (r.length - 1) / ((r[r.length - 1] - r[0]) / 1000);
   return c > 1.0 && c < 3.0 ? c : null;
 }
-function strideNow() { const cad = cadence(), pace = cad ? Math.max(0.5, Math.min(0.9, 0.36 + 0.19 * cad)) : 0.70; return pace * (prefs.stride_scale || 1); }
-const strideSource = () => "average, adjusted for walking pace" + (prefs.stride_scale_n ? `, scaled x${(prefs.stride_scale || 1).toFixed(2)} from ${prefs.stride_scale_n} door-to-door walk${prefs.stride_scale_n > 1 ? "s" : ""}` : "");
+function strideNow() { const cad = cadence(), pace = cad ? Math.max(0.5, Math.min(0.9, 0.36 + 0.19 * cad)) : 0.70; return pace * (prefs.stride_scale || 1) * (prefs.step_gps || 1); }
+const strideSource = () => "average, adjusted for walking pace" + (prefs.stride_scale_n ? `, scaled x${(prefs.stride_scale || 1).toFixed(2)} from ${prefs.stride_scale_n} door-to-door walk${prefs.stride_scale_n > 1 ? "s" : ""}` : "") + (prefs.step_gps_n ? `, own step x${prefs.step_gps.toFixed(2)} from GPS over ${prefs.step_gps_n} steps` : "");
 function onGps(p) {
   const t = Date.now(), c = p.coords;
   S.gps = { t, lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, hdg: c.heading };
   rec("gps", [t, +c.latitude.toFixed(7), +c.longitude.toFixed(7), Math.round(c.accuracy * 10) / 10, c.speed == null ? null : +c.speed.toFixed(2), c.heading == null ? null : Math.round(c.heading)]);
-  headingFromGps(S.gps); motionCheck(); if (GD) { gpsMotion(S.gps); PF.gps(S.gps); }
+  headingFromGps(S.gps); motionCheck(); if (GD) { gpsMotion(S.gps); PF.gps(S.gps); walkCheck(S.gps); }
 }
 function onStep(t) {
   S.steps++; rec("step", t); stepTimes.push(t); if (stepTimes.length > 30) stepTimes.shift();
   if (S.heading == null || !GD) return;
-  PF.step(S.heading); STEPS.push([t, S.heading, strideNow(), S.steps]); if (STEPS.length > 80) STEPS.shift();
+  PF.step(S.heading + (CM.bad ? 0 : WK.off)); STEPS.push([t, S.heading, strideNow(), S.steps]); if (STEPS.length > 80) STEPS.shift();
   stepHeads.push(S.heading); if (stepHeads.length > 12) stepHeads.shift();
   learnCompass(); cornerCheck();
 }
@@ -1176,6 +1229,13 @@ function spokenUpdate() {
 }
 const TICK_VOL = 0.6, TICK_VOL_TALK = 0.15;      // ticks carry on under speech, quieter so the words can be heard
 const soundHeld = () => SPEAKING && AC && AC.state !== "running";      // the phone has paused our sound for the voice: ticks queued now would all play at once afterwards
+// what good GPS says about the door. A door someone added has no shopfront direction: plain distance only
+function gpsMean(ms) { const t = Date.now(), w = GH.filter(q => t - q.t < ms); if (w.length < 3 || TR.v < 0.6 || !gpsNow()) return null;
+  let x = 0, y = 0; w.forEach(q => { const p = ll2xy(q.lat, q.lon); x += p[0] / w.length; y += p[1] / w.length; }); return { x, y, still: w.every(q => q.spd != null && q.spd >= 0 && q.spd < 0.35) }; }
+function gpsAtDoor(d, m) { const p = gpsMean(3600); return !!p && Math.hypot(p.x - d.x, p.y - d.y) < m && (d.own || Math.abs(alongOf(d, p)) < 3); }
+const gpsStays = d => { const p = gpsMean(3600); return !!p && (gpsAtDoor(d, 6) || p.still && Math.hypot(p.x - d.x, p.y - d.y) < 9); };      // arrived, and good GPS says you are still there
+const nearDoor = (d, e) => { const p = gpsMean(3600); return !!p && p.still && Math.hypot(e.x - d.x, e.y - d.y) < 7 && gpsAtDoor(d, 6); };
+function gpsShort(d) { const p = gpsMean(2500); return !!p && !p.still && S.gps.spd > 0.4 && Math.hypot(p.x - d.x, p.y - d.y) > 5 + S.gps.spd * 1.2; }      // still walking, and good GPS says there is a way to go
 function tickLoop() {
   if (!G.active) return;
   const now = Date.now(), d = G.door;
@@ -1189,7 +1249,7 @@ function tickLoop() {
   if (now - (G.lastEstRec || 0) > 1000) { G.lastEstRec = now; rec("est", [now, +e.x.toFixed(2), +e.y.toFixed(2), +e.sd.toFixed(2)]); }
   const moved = PF.stepsSinceReset > 2 || now - G.t0 > 8000;
   if (moved && !R.road) G.minDist = Math.min(G.minDist, dist);
-  if (G.arrived && dist > 4) { G.arrived = false; G.minDist = dist; logEv("arrival_undone", +dist.toFixed(1)); }
+  if (G.arrived && dist > 4 && !gpsStays(d)) { G.arrived = false; G.minDist = dist; logEv("arrival_undone", +dist.toFixed(1)); }
   if (!G.arrived && !soundHeld() && now + 100 >= nextTick) {
     if (nextTick < now - 50) nextTick = now;
     beep(pitchFor(rb), 0.07, SPEAKING ? TICK_VOL_TALK : TICK_VOL, Math.max(0, (nextTick - now) / 1000), "triangle", "tick " + Math.round(rb) + "deg" + " " + near.toFixed(1) + "m gap" + tickGap(near));
@@ -1200,13 +1260,15 @@ function tickLoop() {
   if (Q && (!Q.last || Q.unsure)) return;    // a road still to cross, or not sure which side of it you are: no arrival yet
   // arrival: within 1.5 m, or you got within 3 m and are now walking away from it (you've reached and passed it)
   if (!G.arrived && moved) {
+    if (!G.nearSaid && dist >= 1.5 && nearDoor(d, e)) { G.nearSaid = true; logEv("near_door", { app_m: +dist.toFixed(1), gps_acc_m: Math.round(S.gps.acc) }); say(`${d.name} is within about 5 metres.`, false); }      // once in a walk; the ticks carry on
+    if (gpsShort(d)) return;
     if (dist < 1.5) arrive("within_1_5m", e, dist);
     else if (G.minDist < 3 && dist > G.minDist + 1.2) arrive("passed_closest_" + G.minDist.toFixed(1) + "m", e, dist);
   }
 }
 function arrive(why, e, dist) {
-  G.arrived = true; const d = G.door; chime();
-  setTimeout(() => say(`${arrivedAt(d)}${doorNote(d)}`, false), 900);
+  G.arrived = true; const d = G.door, again = G.arrivedSaid; G.arrivedSaid = true; chime();
+  if (!again) setTimeout(() => say(`${arrivedAt(d)}${doorNote(d)}`, false), 900);
   const [la, lo] = xy2ll(e.x, e.y);
   G.att.meta.arrival = { t: new Date().toISOString(), why, est: { x: +e.x.toFixed(2), y: +e.y.toFixed(2), lat: +la.toFixed(7), lon: +lo.toFixed(7), sd: +e.sd.toFixed(2) },
     est_to_map_door_m: +dist.toFixed(2), est_along_m: +alongOf(d, e).toFixed(2), est_out_m: +sideOf(d, e).toFixed(2), heading: S.heading, steps_since_reset: PF.stepsSinceReset,
