@@ -5,7 +5,7 @@
    Everything recorded stays on this phone (IndexedDB) until you export it. Nothing is sent anywhere. */
 "use strict";
 (() => {
-const BUILD = "device-48";
+const BUILD = "device-49";
 // Several areas. The map always shows the doors of all of them. Guidance data (buildings, streets) is loaded for one area at a time:
 // chosen by ?area=ely in the link, else the last area used, else St Albans; the first GPS fix loads the other area's
 // guidance data if you are clearly there, and pressing Guide on a door loads that door's area. The map never reloads.
@@ -652,6 +652,34 @@ function findTurns(R, X) {
   for (const c of [...ch].sort((p, q) => Math.abs(q[1]) - Math.abs(p[1]))) { if (Math.abs(c[1]) < 50) break; if (T.every(q => Math.abs(q[0] - c[0]) > 7)) T.push(c); }
   return T.sort((p, q) => p[0] - q[0]).map(c => ({ s: c[0], side: c[1] < 0 ? "left" : "right", deg: Math.round(c[1]), at: R.at(c[0]), road: X.some(z => c[0] >= z.s0 - 6 && c[0] <= z.s1 + 6) }));
 }
+// Which road is this stretch of road surface? (device-49) The nearest named street is often the one you walk ALONG, past the mouth of a side road that
+// is missing from GD.streets. The main street was then named and the ticks pointed over it, when only the side road had to be crossed.
+//   p, q = the route just before and just after the road; m = the middle of it; cells = the map squares walked over; c = a mapped crossing, if any
+// Gives { road: its name or null, side: true if it is a side road off the street you walk along, brg: which way the road runs, or null }
+const BIG_ROAD = /^(trunk|primary|secondary|tertiary)/, ALONG_DEG = 40, SIDE_JUNCTION_M = 15;
+const angleOff = (a, b) => { const t = Math.abs(norm180(a - b)); return Math.min(t, 180 - t); };      // between two lines, 0 to 90
+function roadCrossed(p, q, m, cells, c) {
+  const way = bearing(...p, ...q), near = streetNear(m[0], m[1], 12, true), named = c && c.road || null, was = { road: named || near && near.name || null, side: false, brg: null };
+  if (!near) return was;
+  if (angleOff(near.brg, way) >= ALONG_DEG) return Object.assign(was, { brg: near.brg });      // it runs across your way: this is the road
+  // the nearest street runs the way you walk. A main road's own surface, or a mapped crossing over that street: keep to the careful answer, that street
+  if (cells.filter(v => v[2] === 3).length * 2 > cells.length || named === near.name) return was;
+  // a street of the map data that the route really cuts across
+  let b = null, bd = 3; GD.streets.forEach(w => { if (!properName(w) || w.name === near.name) return; for (let i = 1; i < w.pts.length; i++) { const g = bearing(...w.pts[i - 1], ...w.pts[i]); if (angleOff(g, way) < ALONG_DEG) continue;
+    for (const v of cells) { const d = ptSeg(v[0], v[1], w.pts[i - 1], w.pts[i]); if (d < bd) { bd = d; b = { name: w.name, brg: g, big: BIG_ROAD.test(w.kind || "") }; } } } });
+  // at a corner the route can cut over both: then, and for any main road, it is never called a side road
+  const turn = (a, u, v) => (u[0] - a[0]) * (v[1] - a[1]) - (u[1] - a[1]) * (v[0] - a[0]), meet = (a, u, v, w) => turn(a, u, v) * turn(a, u, w) <= 0 && turn(v, w, a) * turn(v, w, u) <= 0;
+  const way3 = [-3, 3].map((k, i) => { const o = i ? q : p; return [o[0] + k * Math.sin(rad(way)), o[1] + k * Math.cos(rad(way))]; }), line = [way3[0], p, ...cells, q, way3[1]];
+  const both = GD.streets.some(w => w.name === near.name && w.pts.some((v, i) => i && line.some((u, k) => k && meet(line[k - 1], u, w.pts[i - 1], v))));
+  if (b) return { road: named || b.name, side: !both && !b.big, brg: b.brg };
+  if (both) return was;
+  // else its name from the lists of junctions, which have more roads than GD.streets. Only if one name is possible: not when another junction is about
+  // as near, and not a road whose line is on the map here, since the route does not cut across it (a street that changes its name, for example)
+  const J = [...(GD.corners || []), ...(GD.junctions || [])].filter(v => v.names.includes(near.name)).map(v => ({ n: v.names, d: Math.hypot(v.x - m[0], v.y - m[1]) })).sort((x, y) => x.d - y.d), j = J[0];
+  const drawn = n => GD.streets.some(w => w.name === n && w.pts.some((v, i) => i && ptSeg(m[0], m[1], w.pts[i - 1], v) < SIDE_JUNCTION_M));
+  const other = j && j.d <= SIDE_JUNCTION_M ? [...new Set(J.filter(v => v.d < j.d + 4).flatMap(v => v.n))].filter(n => n !== near.name && !/^unnamed /.test(n) && !drawn(n)) : [];
+  return { road: named || (other.length === 1 ? other[0] : null), side: true, brg: null };
+}
 function planRoute(d, x, y) {
   if (!NW || NW.ak !== GUIDE_AREA) return null;
   const a = snapWalk(x, y), t = NW.doorAt[d.wayId || d.id], b = t && cellAt(t[0], t[1]) ? t : snapWalk(d.x + d.info.out[0] * 1.5, d.y + d.info.out[1] * 1.5, 12); if (!a || !b) return null;
@@ -669,12 +697,13 @@ function planRoute(d, x, y) {
     C.forEach((c, k) => { if (c[2] === 5) return; const l = g[g.length - 1]; if (l && k - l[1] <= 6) l[1] = k; else g.push([k, k]); });
     const sAt = p => { let b = e0, bd = 1e9; for (let s = e0; s <= e1; s += 0.5) { const v = R.at(s), d = Math.hypot(v[0] - p[0], v[1] - p[1]); if (d < bd) { bd = d; b = s; } } return b; };
     return g.filter(([a, b]) => b > a).flatMap(([a, b]) => { const cells = C.slice(a, b + 1), m = cells[cells.length >> 1], c = cells.some(v => v[2] === 4) ? crossingNear(m[0], m[1]) : null;
-      const road = cells.some(v => v[2] === 2 || v[2] === 3), st = streetNear(m[0], m[1], 12, true);
+      const road = cells.some(v => v[2] === 2 || v[2] === 3);
       if (!road && !(c && c.road && /Road|Street|Hill|Way|Lane|Avenue|Close/.test(c.road) && streetNear(m[0], m[1], 8, true))) return [];     // a crossing over a lane only
-      return [{ s0: a ? sAt(C[a]) : e0, s1: b < C.length - 1 ? sAt(C[b]) : e1, c, road: c && c.road || st && st.name || null }]; }); });
+      const s0 = a ? sAt(C[a]) : e0, s1 = b < C.length - 1 ? sAt(C[b]) : e1;
+      return [Object.assign({ s0, s1, c }, roadCrossed(R.at(s0 - 0.5), R.at(s1 + 0.5), m, cells, c))]; }); });
   const L = [];
   R.turns = TURN_SPEECH ? findTurns(R, X) : [];      // kept apart from the stages: they never change where the tone points
-  X.forEach(z => L.push({ kind: "cross", s: z.s0, s0: z.s0, s1: z.s1, crossing: z.c, road: z.road }));
+  X.forEach(z => L.push({ kind: "cross", s: z.s0, s0: z.s0, s1: z.s1, crossing: z.c, road: z.road, side: z.side, brg: z.brg }));
   L.sort((p, q) => p.s - q.s); L.push({ kind: "door", s: len });
   R.stages = L; R.i = 0; return R;
 }
@@ -738,22 +767,23 @@ const posErr = e => Math.max(1.5 * e.sd, 4);   // replay of the 8 walks (21 Dec)
 // Three rules. The ticks never stop for a road. Every road message names the road. Nothing here waits for the app to decide you have crossed.
 const ROAD_M = 12, isRoad = (x, y) => { const v = cellAt(x, y); return v === 2 || v === 3 || v === 4; };
 const DRIVEN = /^(primary|secondary|tertiary|trunk|residential|unclassified|living_street)(_link)?$/;
-const roadName = r => r || "a road with no name on the map";
+const roadName = (r, side) => r || (side ? "a side road with no name on the map" : "a road with no name on the map");
 const kindWords = c => c ? KINDS[c.kind] || "crossing" : "no mapped crossing";
 const sureAcross = (z, err) => !G.unsure && !inDoubt() && G.held == null && z.s0 - G.R.sp > err;
 function drivenNear(x, y, maxD) {      // nearest named road for vehicles, and which way it runs
   let b = null, bd = maxD; GD.streets.forEach(w => { if (!DRIVEN.test(w.kind || "") || !properName(w)) return; for (let i = 1; i < w.pts.length; i++) { const d = ptSeg(x, y, w.pts[i - 1], w.pts[i]); if (d < bd) { bd = d; b = { name: w.name, brg: bearing(...w.pts[i - 1], ...w.pts[i]), d }; } } }); return b;
 }
-function squareOver(x, y, toward) { const g = drivenNear(x, y, 15); return !g ? toward : [g.brg + 90, g.brg - 90].sort((p, q) => Math.abs(norm180(p - toward)) - Math.abs(norm180(q - toward)))[0]; }
+function squareOver(x, y, toward, g = drivenNear(x, y, 15)) { return !g ? toward : [g.brg + 90, g.brg - 90].sort((p, q) => Math.abs(norm180(p - toward)) - Math.abs(norm180(q - toward)))[0]; }
 const thenWords = (across, on) => { const t = norm180(on - across); return Math.abs(t) < 20 ? "then straight on" : `then turn ${t < 0 ? "left" : "right"}`; };
 function overInfo(z) {       // straight across, the far kerb, and which way to go from there
-  const R = G.R, m = R.at((z.s0 + z.s1) / 2), across = squareOver(m[0], m[1], bearing(...R.at(z.s0 - 0.5), ...R.at(z.s1 + 0.5))), far = R.at(z.s1);
+  const R = G.R, m = R.at((z.s0 + z.s1) / 2), way = bearing(...R.at(z.s0 - 0.5), ...R.at(z.s1 + 0.5)), far = R.at(z.s1);
+  const across = z.side ? way : squareOver(m[0], m[1], way, z.brg == null ? undefined : { brg: z.brg });      // over a side road: the way the route goes
   const p = R.at(z.s1 + 1), t = R.at(z.s1 + 12), on = Math.hypot(t[0] - p[0], t[1] - p[1]) > 3 ? bearing(...p, ...t) : Math.hypot(G.door.x - far[0], G.door.y - far[1]) > 2.5 ? bearing(...far, G.door.x, G.door.y) : across;
-  return { across, far, then: thenWords(across, on) };
+  return { across, far, then: thenWords(across, on), bend: norm180(on - across) };
 }
 function sayRoad(name, text) { const now = Date.now(); (G.roadSaid = G.roadSaid || {})[name] = now; G.roadTalk = now + 6000 + text.length * 70; logEv("road_said", { road: name }); say(text, false); }
 function startRoad() {       // what is added to "Guiding to X, N metres."
-  const R = G.R, e = PF.est(), err = posErr(e), X = R.stages.filter(z => z.kind === "cross"), names = [...new Set(X.map(z => roadName(z.road)))];
+  const R = G.R, e = PF.est(), err = posErr(e), X = R.stages.filter(z => z.kind === "cross"), names = [...new Set(X.map(z => roadName(z.road, z.side)))];
   if (X.length) { const z = X[0], v = sureAcross(z, err) ? "It's" : "It may be"; if (names.length > 1 || z.s0 - R.sp > ROAD_M) return ` ${v} across ${joinNames(names)}.`;
     (G.roadSaid = G.roadSaid || {})[z.road] = Date.now(); return ` ${v} across ${names[0]}, ${kindWords(z.crossing)}, ${overInfo(z).then}.`; }
   if (!G.unsure && !isRoad(e.x, e.y)) return "";
@@ -763,6 +793,8 @@ function roadAhead(e, err) {      // before a road: said once each time you come
   const R = G.R, now = Date.now(), old = n => now - ((G.roadSaid || {})[n] || 0) > 30000, d = G.door;
   const z = R.stages.find(z => z.kind === "cross" && R.sp < z.s1 + 1);
   if (z && z.s0 - R.sp <= ROAD_M) { if (z.armed) return; z.armed = true; const o = overInfo(z); G.over = { across: o.across, far: o.far };
+    if (z.side) { const k = z.road || "side road at " + o.far.map(v => Math.round(v / 10)).join(","), on = Math.abs(o.bend) < 50;      // no name: remembered by its place. A bend of under 50 degrees is not called a turn: beside a street, "turn left" could mean into its traffic
+      if (old(k)) sayRoad(k, `${roadName(z.road, true)}${sureAcross(z, err) ? "" : " may be ahead"}, ${kindWords(z.crossing)}. Continue straight${on ? "" : ", " + o.then}.`.replace(/^a /, "A ")); return; }
     if (old(z.road)) sayRoad(z.road, `${roadName(z.road)}, ${kindWords(z.crossing)}. ${d.name} ${sureAcross(z, err) ? "is" : "may be"} across the road, ${o.then}.`.replace(/^a /, "A ")); return; }
   // walking straight at a road that is not on the route (last 4 steps): named all the same
   const a = STEPS.slice(-4); if (G.over || a.length < 4 || now - a[3][0] > 1500 || a[3][3] === G.lookedAt) return; G.lookedAt = a[3][3];
@@ -781,8 +813,15 @@ function overAim(e, a, err) {      // over a road the ticks point straight acros
   a.brg = (o.across + 360) % 360; return a;
 }
 const onRoad = (e, q) => Object.assign(routeAim(e, q), { road: true, last: false });
+// The position and the route can be on opposite pavements. The way to the next spot on the route is then straight over the street you walk along.
+// Unless the route itself crosses that road here, point along the route instead (device-49).
+function notOverStreet(e, a) {
+  const R = G.R; if (!a.aim || G.arrived) return a; const base = Math.max(R.s, R.sp);
+  if (R.stages.some(z => z.kind === "cross" && !z.side && z.s0 < base + LOOK && z.s1 > R.sp - 1) || !roadBetween([e.x, e.y], a.aim)) return a;
+  a.brg = wayFrom(...R.at(R.sp), R.stages[R.i]); return a;
+}
 function routeCue(e, asked) {      // the route, then the road rules on top
-  const a = routeStep(e); if (!a || G.arrived || !G.R) return a; const err = posErr(e); if (!asked) roadAhead(e, err); return overAim(e, a, err);
+  const a = routeStep(e); if (!a || G.arrived || !G.R) return a; notOverStreet(e, a); const err = posErr(e); if (!asked) roadAhead(e, err); return overAim(e, a, err);
 }
 function routeStep(e) {
   if (!G.R && NW && !(G.tryT && Date.now() - G.tryT < 3000)) { G.tryT = Date.now(); replanFirst(e); }
@@ -854,7 +893,7 @@ function routeAim(e, q) {
 function stageNow() {        // MAIN while guiding with a road still to cross: where the door is, and which road
   const R = G.R, z = R.stages.find(z => z.kind === "cross" && R.sp < z.s1 + 1); if (!z || S.heading == null) return null;
   const a = routeCue(PF.est(), true); if (!a) return null; const w = steerWords(norm180(a.brg - S.heading));
-  return `${G.door.name} is ${w}, ${spoken(a.total)}. It ${sureAcross(z, posErr(PF.est())) ? "is" : "may be"} across ${roadName(z.road)}.`;
+  return `${G.door.name} is ${w}, ${spoken(a.total)}. It ${sureAcross(z, posErr(PF.est())) ? "is" : "may be"} across ${roadName(z.road, z.side)}.`;
 }
 
 // ================================================================ stride (no calibration, never from GPS)
